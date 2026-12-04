@@ -1,0 +1,365 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib"
+        Title="Мини-плеер Яндекс Музыки" Width="320" Height="518"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+        Background="Transparent" ShowActivated="False" ShowInTaskbar="False"
+        Topmost="True" FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Text" Color="White" />
+    <SolidColorBrush x:Key="Muted" Color="#BDFFFFFF" />
+    <SolidColorBrush x:Key="ArtistText" Color="#D0FFFFFF" />
+    <SolidColorBrush x:Key="ControlFill" Color="#F5F5F2" />
+    <SolidColorBrush x:Key="TrackRail" Color="#43FFFFFF" />
+    <SolidColorBrush x:Key="TrackFill" Color="#E6FFFFFF" />
+    <SolidColorBrush x:Key="MusicYellow" Color="#FFED00" />
+    <Style x:Key="ButtonKeyboardFocus" TargetType="Control">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Control">
+            <Border Background="#30FFFFFF" CornerRadius="40" IsHitTestVisible="False" />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="ControlButton" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{StaticResource ButtonKeyboardFocus}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="40" />
+              <Border x:Name="Highlight" CornerRadius="40" />
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Highlight" Property="Background" Value="#23FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Highlight" Property="Background" Value="#33787878" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.36" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="VolumeStyle" TargetType="Slider">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid x:Name="Surface" Background="Transparent" UseLayoutRounding="False" SnapsToDevicePixels="False">
+              <Border Height="3" Margin="7,0" VerticalAlignment="Center" CornerRadius="1.5" Background="{StaticResource TrackRail}" />
+              <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate TargetType="RepeatButton">
+                        <Grid Background="Transparent">
+                          <Border Height="3" Margin="7,0,-7,0" VerticalAlignment="Center" CornerRadius="1.5" Background="{StaticResource TrackFill}" />
+                        </Grid>
+                      </ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Width="14" Focusable="False">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Grid Background="Transparent">
+                          <Ellipse Width="8" Height="8" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{StaticResource ControlFill}" />
+                        </Grid>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate TargetType="RepeatButton">
+                        <Grid Background="Transparent" />
+                      </ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.IncreaseRepeatButton>
+              </Track>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value="0.4" />
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Surface" Property="Background" Value="#26FFFFFF" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="IslandButton" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusVisualStyle" Value="{StaticResource ButtonKeyboardFocus}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <Grid x:Name="Visual" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False" Opacity="0.6">
+                <Grid.RenderTransform><ScaleTransform /></Grid.RenderTransform>
+                <Image x:Name="Primary" Source="{DynamicResource IslandPrimary}" Width="40" Height="40"
+                       Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Border x:Name="Icon" Width="20" Height="20" Background="White"
+                        OpacityMask="{Binding CommandParameter, RelativeSource={RelativeSource TemplatedParent}}" RenderOptions.BitmapScalingMode="HighQuality" />
+              </Grid>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Name" Value="PlayPause">
+                <Setter TargetName="Visual" Property="Opacity" Value="1" />
+                <Setter TargetName="Primary" Property="Visibility" Value="Visible" />
+                <Setter TargetName="Icon" Property="Background" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}" />
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="Name" Value="PlayPause" />
+                  <Condition Property="Tag"><Condition.Value><sys:Boolean>True</sys:Boolean></Condition.Value></Condition>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Icon" Property="OpacityMask" Value="{DynamicResource IslandPause}" />
+              </MultiTrigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="Name" Value="Like" />
+                  <Condition Property="Tag"><Condition.Value><sys:Boolean>True</sys:Boolean></Condition.Value></Condition>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Icon" Property="OpacityMask" Value="{DynamicResource IslandLiked}" />
+              </MultiTrigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="Name" Value="Speaker" />
+                  <Condition Property="Tag"><Condition.Value><sys:Boolean>True</sys:Boolean></Condition.Value></Condition>
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Icon" Property="OpacityMask" Value="{DynamicResource IslandMuted}" />
+              </MultiTrigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="IslandSlider" TargetType="Slider">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid x:Name="RailSurface" Background="Transparent" UseLayoutRounding="False" SnapsToDevicePixels="False">
+              <Border Height="6" VerticalAlignment="Center" CornerRadius="3" Background="{TemplateBinding Background}" />
+              <Track x:Name="PART_Track" Margin="-6,0" IsHitTestVisible="False">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Focusable="False" Foreground="{TemplateBinding Foreground}">
+                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                      <Border Height="6" Margin="6,0,-6,0" VerticalAlignment="Center" CornerRadius="3" Background="{TemplateBinding Foreground}" />
+                    </ControlTemplate></RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb x:Name="Handle" Width="12" Opacity="0" Focusable="False">
+                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                      <Ellipse Width="12" Height="12" Fill="{StaticResource MusicYellow}" />
+                    </ControlTemplate></Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Opacity="0" /></Track.IncreaseRepeatButton>
+              </Track>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
+              <Trigger Property="IsMouseCaptureWithin" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RailSurface" Property="Opacity" Value="0.45" /></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
+        <Trigger Property="IsMouseCaptureWithin" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+
+  <Border x:Name="Card" CornerRadius="22" BorderThickness="1" BorderBrush="#21FFFFFF" Background="#242120">
+    <Canvas x:Name="LayoutSurface" Width="318" Height="516">
+      <Grid x:Name="IslandHighlights" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="-1">
+        <Border CornerRadius="32">
+          <Border.Background>
+            <RadialGradientBrush MappingMode="Absolute" Center="0,0" GradientOrigin="0,0" RadiusX="10" RadiusY="10" Transform="19.3,4.4315,-4.9541,20.924,0,24.127">
+              <GradientStop Color="#12FFFFFF" Offset="0"/><GradientStop Color="#00FFFFFF" Offset="1"/>
+            </RadialGradientBrush>
+          </Border.Background>
+        </Border>
+        <Border CornerRadius="32" BorderThickness="1">
+          <Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#66E2F4E0" Offset="0"/><GradientStop Color="#00E2F4E0" Offset="0.16"/>
+          </LinearGradientBrush></Border.BorderBrush>
+        </Border>
+      </Grid>
+      <Grid x:Name="VinylDisc" Visibility="Collapsed" IsHitTestVisible="False">
+        <Ellipse Stroke="#4DFFFFFF" StrokeThickness="1">
+          <Ellipse.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.8">
+              <GradientStop Color="#0D0D10" Offset="0" />
+              <GradientStop Color="#37373D" Offset="0.21" />
+              <GradientStop Color="#141417" Offset="0.37" />
+              <GradientStop Color="#09090C" Offset="0.53" />
+              <GradientStop Color="#393940" Offset="0.76" />
+              <GradientStop Color="#101013" Offset="1" />
+            </LinearGradientBrush>
+          </Ellipse.Fill>
+        </Ellipse>
+        <Ellipse Margin="4" Stroke="#24FFFFFF" />
+        <Ellipse Margin="8" Stroke="#17FFFFFF" />
+        <Ellipse Margin="13" Stroke="#1DFFFFFF" />
+        <Ellipse Margin="18" Stroke="#16FFFFFF" />
+        <Ellipse Margin="23" Stroke="#1DFFFFFF" />
+        <Ellipse Margin="28" Stroke="#16FFFFFF" />
+        <Ellipse Margin="33" Stroke="#24FFFFFF" />
+      </Grid>
+
+      <Grid x:Name="PlayerHeader" Panel.ZIndex="3">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="30" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="30" />
+        </Grid.ColumnDefinitions>
+        <!-- Outline of the star from the desktop application's 256 px icon. -->
+        <Path x:Name="HeaderStar" Width="22" Height="22" HorizontalAlignment="Left" VerticalAlignment="Center" Stretch="Uniform" Fill="{StaticResource MusicYellow}"
+              Data="M142,21 L146,65 96,25 91,26 129,75 55,50 52,49 49,53 111,89 116,93
+                    23,101 21,106 121,118 38,186 41,192 140,138 137,153 122,229 122,233 127,232
+                    165,144 189,213 193,209 184,142 185,141 219,180 221,175 196,127 232,139 233,136
+                    203,111 203,110 230,104 230,99 196,91 213,65 212,62 184,75 186,38 184,36
+                    166,66 146,22 Z" />
+        <TextBlock x:Name="AlbumContext" Grid.Column="1" Margin="5,0" FontSize="13" FontWeight="SemiBold"
+                   Text="Яндекс Музыка" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                   Foreground="{StaticResource Text}" VerticalAlignment="Center" />
+        <Button x:Name="OpenMusic" Grid.Column="2" Style="{StaticResource ControlButton}" Background="#10FFFFFF" Width="27" Height="27"
+                HorizontalAlignment="Right" VerticalAlignment="Center"
+                AutomationProperties.Name="Открыть Яндекс Музыку">
+          <Canvas Width="16" Height="16">
+            <Path Data="M6.4,3.4 H3.5 Q2.5,3.4 2.5,4.4 V12.5 Q2.5,13.5 3.5,13.5 H11.6 Q12.6,13.5 12.6,12.5 V9.6
+                        M7.3,8.7 L13,3 M8.8,3 H13 V7.2" StrokeThickness="1.5" StrokeLineJoin="Round"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stroke="{StaticResource Muted}" />
+          </Canvas>
+        </Button>
+      </Grid>
+
+      <Border x:Name="Artwork" CornerRadius="11" BorderThickness="1" BorderBrush="#1AFFFFFF" SnapsToDevicePixels="True"
+              RenderOptions.BitmapScalingMode="HighQuality">
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#566574" Offset="0" />
+            <GradientStop Color="#43505F" Offset="0.6" />
+            <GradientStop Color="#343F4C" Offset="1" />
+          </LinearGradientBrush>
+        </Border.Background>
+        <Viewbox x:Name="ArtworkPlaceholder" StretchDirection="DownOnly" Stretch="Uniform" Margin="3">
+        <Grid Width="106" Height="106">
+          <Ellipse Width="100" Height="100" Stroke="{StaticResource TrackRail}" StrokeThickness="1" />
+          <Ellipse Width="76" Height="76" Stroke="{StaticResource TrackRail}" StrokeThickness="1" />
+          <Path HorizontalAlignment="Center" VerticalAlignment="Center" Width="37" Height="46" Stretch="Uniform"
+                Stroke="{StaticResource Muted}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                Data="M 2,18 L 2,25 M 10,10 L 10,33 M 18,2 L 18,41 M 26,8 L 26,35 M 34,16 L 34,27" />
+        </Grid>
+        </Viewbox>
+      </Border>
+
+      <Ellipse x:Name="RecordSpindle" Visibility="Collapsed" Fill="#242327" Stroke="#64FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
+      <Border x:Name="PosterShade" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="21,21,0,0">
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#B8000000" Offset="0" />
+            <GradientStop Color="#96000000" Offset="0.11" />
+            <GradientStop Color="#00000000" Offset="0.28" />
+            <GradientStop Color="#00000000" Offset="0.48" />
+            <GradientStop Color="#AE000000" Offset="0.76" />
+            <GradientStop Color="#E8000000" Offset="1" />
+          </LinearGradientBrush>
+        </Border.Background>
+      </Border>
+      <Grid x:Name="TrackCaption">
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="TrackTitle" Text="Включите музыку" FontSize="23" FontWeight="Bold" Foreground="{StaticResource Text}"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="TrackArtist" Text="Здесь появится текущий трек" FontSize="14" Foreground="{StaticResource ArtistText}"
+                     Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Grid>
+      <Button x:Name="Like" Style="{StaticResource ControlButton}" Background="#16FFFFFF" IsEnabled="False"
+              AutomationProperties.Name="Мне нравится">
+        <Canvas Width="21" Height="20">
+          <Path x:Name="LikeGlyph" Stroke="{StaticResource Text}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                Fill="Transparent" Data="M10.5,17.9 C8.7,16.5 1.7,11.4 1.7,6.7 C1.7,3.9 3.7,2 6.2,2 C8.1,2 9.6,3 10.5,4.5 C11.4,3 12.9,2 14.8,2 C17.4,2 19.3,3.9 19.3,6.7 C19.3,11.4 12.3,16.5 10.5,17.9 Z" />
+        </Canvas>
+      </Button>
+
+      <Grid x:Name="Timeline" Typography.NumeralAlignment="Tabular">
+        <Slider x:Name="SeekBar" Style="{StaticResource VolumeStyle}" VerticalAlignment="Top" Height="22"
+                Margin="-7,-5,-7,0" Minimum="0" Maximum="1" SmallChange="5" LargeChange="15" IsEnabled="False"
+                AutomationProperties.Name="Позиция трека" />
+        <TextBlock x:Name="Elapsed" Text="–:––" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,13,0,0" IsHitTestVisible="False" />
+        <TextBlock x:Name="Duration" Text="–:––" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,13,0,0" HorizontalAlignment="Right" IsHitTestVisible="False" />
+      </Grid>
+
+      <Grid x:Name="Transport">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Button x:Name="Previous" Style="{StaticResource ControlButton}" Width="44" Height="44" IsEnabled="False"
+                AutomationProperties.Name="Предыдущий трек">
+          <Canvas Width="16" Height="16">
+            <Path Data="M 1,1 H 3.5 V 15 H 1 Z M 5,8 L 15,1 V 15 Z" Fill="{StaticResource Text}" />
+          </Canvas>
+        </Button>
+        <Button x:Name="PlayPause" Style="{StaticResource ControlButton}" Width="58" Height="58" Margin="24,0" ClickMode="Press"
+                Foreground="{Binding Background, ElementName=Card}" Background="{StaticResource MusicYellow}" IsEnabled="False" AutomationProperties.Name="Воспроизвести">
+          <Canvas Width="20" Height="20">
+            <Path x:Name="PlayGlyph" Canvas.Top="0.5" Data="M 4,0 L 19,9.5 L 4,19 Z" Fill="{Binding Background, ElementName=Card}" />
+          </Canvas>
+        </Button>
+        <Button x:Name="Next" Style="{StaticResource ControlButton}" Width="44" Height="44" IsEnabled="False"
+                AutomationProperties.Name="Следующий трек">
+          <Canvas Width="16" Height="16">
+            <Path Data="M 1,1 L 11,8 L 1,15 Z M 12.5,1 H 15 V 15 H 12.5 Z" Fill="{StaticResource Text}" />
+          </Canvas>
+        </Button>
+      </StackPanel>
+      </Grid>
+
+      <Button x:Name="Speaker" Visibility="Collapsed" Style="{StaticResource IslandButton}"
+              AutomationProperties.Name="Громкость Яндекс Музыки" />
+      <Border x:Name="VolumeBar" CornerRadius="14.5" Background="#14FFFFFF" Panel.ZIndex="4">
+        <Grid x:Name="VolumeBody" Margin="10,0,9,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="24" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="35" />
+          </Grid.ColumnDefinitions>
+          <Path x:Name="InlineSpeaker" VerticalAlignment="Center" HorizontalAlignment="Left" Data="M 1,6 H 4 L 8,2 V 14 L 4,10 H 1 Z M 11,5 Q 14,8 11,11 M 13,2.5 Q 18,8 13,13.5"
+                Stroke="{StaticResource Muted}" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+          <Slider x:Name="Volume" Grid.Column="1" Style="{StaticResource VolumeStyle}" Margin="1,0,2,0"
+                  Minimum="0" Maximum="100" SmallChange="2" LargeChange="10" IsEnabled="False"
+                  AutomationProperties.Name="Громкость Яндекс Музыки" />
+          <TextBlock x:Name="VolumeValue" Grid.Column="2" Text="–" Foreground="{StaticResource Muted}" FontSize="11" Typography.NumeralAlignment="Tabular"
+                     VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <Button x:Name="ConnectVolume" Grid.Column="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+                  Style="{StaticResource ControlButton}" FontSize="12" Content="Подключить громкость"
+                  AutomationProperties.HelpText="На мгновение показать окно Яндекс Музыки, чтобы подключиться к её регулятору громкости" />
+        </Grid>
+      </Border>
+    </Canvas>
+  </Border>
+</Window>

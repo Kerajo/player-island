@@ -1,0 +1,12 @@
+# Track only the public source, documentation, and curated previews.
+/*
+!/.gitignore
+!/README.md
+!/ARCHITECTURE.md
+!/build.ps1
+!/src/
+/src/**/bin/
+/src/**/obj/
+!/docs/
+/docs/*
+!/docs/player-island.png
