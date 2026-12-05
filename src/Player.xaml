@@ -201,11 +201,13 @@
   </Window.Resources>
 
   <Grid x:Name="PlayerSurface">
-    <Path x:Name="IslandShadow" Visibility="Collapsed" IsHitTestVisible="False" Stretch="None" Fill="#233D39">
-      <Path.Effect>
-        <DropShadowEffect BlurRadius="28" ShadowDepth="12" Direction="270" Color="#233D39" Opacity="0.49" />
-      </Path.Effect>
-    </Path>
+    <Grid x:Name="IslandShadowLayer" Visibility="Collapsed" IsHitTestVisible="False">
+      <Path x:Name="IslandShadow" Stretch="None" Fill="#233D39">
+        <Path.Effect>
+          <DropShadowEffect BlurRadius="28" ShadowDepth="12" Direction="270" Color="#233D39" Opacity="0.49" />
+        </Path.Effect>
+      </Path>
+    </Grid>
   <Border x:Name="Card" CornerRadius="22" BorderThickness="1" BorderBrush="#21FFFFFF" Background="#242120">
     <Canvas x:Name="LayoutSurface" Width="318" Height="516">
       <Grid x:Name="IslandHighlights" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="-1">
@@ -343,9 +345,9 @@
           </Canvas>
         </Button>
         <Button x:Name="PlayPause" Style="{StaticResource ControlButton}" Width="58" Height="58" Margin="24,0" ClickMode="Press"
-                Foreground="{Binding Background, ElementName=Card}" Background="{StaticResource MusicYellow}" IsEnabled="False" AutomationProperties.Name="Воспроизвести">
+                Background="{StaticResource MusicYellow}" IsEnabled="False" AutomationProperties.Name="Воспроизвести">
           <Canvas Width="20" Height="20">
-            <Path x:Name="PlayGlyph" Canvas.Top="0.5" Data="M 4,0 L 19,9.5 L 4,19 Z" Fill="{Binding Background, ElementName=Card}" />
+            <Path x:Name="PlayGlyph" Canvas.Top="0.5" Data="M 4,0 L 19,9.5 L 4,19 Z" Fill="{Binding Foreground, ElementName=PlayPause}" />
           </Canvas>
         </Button>
         <Button x:Name="Next" Style="{StaticResource ControlButton}" Width="44" Height="44" IsEnabled="False"

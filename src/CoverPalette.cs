@@ -10,15 +10,8 @@ internal static class CoverPalette
 {
     private static readonly Color IdleColor = Color.FromRgb(36, 33, 32);
 
-    public static void Apply(Border card, Border artwork, BitmapSource cover, bool separateArtwork, bool animate)
+    public static void Apply(SolidColorBrush brush, Border artwork, BitmapSource cover, bool separateArtwork, bool animate)
     {
-        var brush = (SolidColorBrush)card.Background;
-        if (brush.IsFrozen)
-        {
-            brush = brush.Clone();
-            card.Background = brush;
-        }
-
         bool needsOutline = false;
         var next = cover == null ? IdleColor : SurfaceColor(cover, separateArtwork, out needsOutline);
         if (separateArtwork) artwork.BorderThickness = new Thickness(needsOutline ? 1 : 0);

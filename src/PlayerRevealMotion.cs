@@ -17,12 +17,15 @@ internal sealed class PlayerRevealMotion
     private readonly ScaleTransform scale = new ScaleTransform(1, 1);
     private readonly TranslateTransform offset = new TranslateTransform();
     private readonly RectangleGeometry outline = new RectangleGeometry();
+    private readonly RectangleGeometry shadowBounds = new RectangleGeometry();
+    private readonly TranslateTransform shadowCutoutPosition = new TranslateTransform();
     private Rect expanded, collapsed;
     private double closedOffset;
     private RevealAnimation animation;
     private int revision;
 
-    public PlayerRevealMotion(FrameworkElement surface, Border card, FrameworkElement content, Path shadow)
+    public PlayerRevealMotion(FrameworkElement surface, Border card, FrameworkElement content, Path shadow,
+        FrameworkElement shadowLayer)
     {
         this.surface = surface;
         this.card = card;
@@ -32,6 +35,10 @@ internal sealed class PlayerRevealMotion
         transform.Children.Add(offset);
         surface.RenderTransform = transform;
         shadow.Data = outline;
+        // Clip the opaque silhouette after applying its shadow so the glass can see through it.
+        var shadowCutout = new GeometryGroup { Transform = shadowCutoutPosition };
+        shadowCutout.Children.Add(outline);
+        shadowLayer.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, shadowBounds, shadowCutout);
     }
 
     public void Prepare(RevealAnimation choice, Size size, double anchorX, bool aboveAnchor)
@@ -48,6 +55,9 @@ internal sealed class PlayerRevealMotion
         closedOffset = aboveAnchor ? travel : -travel;
         outline.RadiusX = outline.RadiusY = card.CornerRadius.TopLeft;
         var margin = card.Margin;
+        shadowBounds.Rect = new Rect(0, 0, size.Width + margin.Left + margin.Right, size.Height + margin.Top + margin.Bottom);
+        shadowCutoutPosition.X = margin.Left;
+        shadowCutoutPosition.Y = margin.Top;
         surface.RenderTransformOrigin = new Point(
             (margin.Left + anchorX * size.Width) / (margin.Left + size.Width + margin.Right),
             (margin.Top + (aboveAnchor ? size.Height : 0)) / (margin.Top + size.Height + margin.Bottom));

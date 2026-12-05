@@ -23,7 +23,7 @@ internal static class IslandStyle
         card.Margin = active ? PlayerDesign.ShadowMargin : new Thickness();
         var shadow = (FrameworkElement)window.FindName("IslandShadow");
         shadow.Margin = card.Margin;
-        shadow.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        ((FrameworkElement)window.FindName("IslandShadowLayer")).Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         card.BorderThickness = new Thickness(active ? 0 : 1);
         card.CornerRadius = new CornerRadius(active ? 32 : 22);
         window.FontFamily = active ? new FontFamily(Pack, AssemblyPath + "Fonts/#Manrope") :

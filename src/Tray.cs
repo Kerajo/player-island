@@ -60,12 +60,13 @@ internal sealed class TrayIcon : IDisposable
         return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
     }
 
+    public const uint ToggleFrostedGlassCommand = 3;
     public const int FirstDesignCommand = 10;
     public const int FirstAnimationCommand = 20;
 
-    public uint ShowMenu(Point point, int selectedDesign, RevealAnimation selectedAnimation)
+    public uint ShowMenu(Point point, int selectedDesign, RevealAnimation selectedAnimation, bool frostedGlass)
     {
-        var menu = CreateMenu(selectedDesign, selectedAnimation);
+        var menu = CreateMenu(selectedDesign, selectedAnimation, frostedGlass);
         if (menu == IntPtr.Zero) return 0;
         try
         {
@@ -77,13 +78,15 @@ internal sealed class TrayIcon : IDisposable
         finally { DestroyMenu(menu); }
     }
 
-    private static IntPtr CreateMenu(int selectedDesign, RevealAnimation selectedAnimation)
+    private static IntPtr CreateMenu(int selectedDesign, RevealAnimation selectedAnimation, bool frostedGlass)
     {
         var menu = CreatePopupMenu();
         if (menu == IntPtr.Zero) return menu;
         AppendMenu(menu, 0, new UIntPtr(1), "Открыть мини-плеер");
         AppendChoices(menu, "Оформление", PlayerDesign.Names, FirstDesignCommand, selectedDesign);
         AppendChoices(menu, "Анимация", PlayerRevealMotion.Names, FirstAnimationCommand, (int)selectedAnimation);
+        if (selectedDesign == PlayerDesign.IslandIndex)
+            AppendMenu(menu, frostedGlass ? 0x8u : 0u, new UIntPtr(ToggleFrostedGlassCommand), "Матовое стекло");
         AppendMenu(menu, 0x800, UIntPtr.Zero, null); // MF_SEPARATOR.
         AppendMenu(menu, 0, new UIntPtr(2), "Выход");
         return menu;

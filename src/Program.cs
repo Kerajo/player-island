@@ -57,9 +57,11 @@ internal sealed class Player : IDisposable
     private readonly Geometry pause = Geometry.Parse("M 2,0 H 7.5 V 19 H 2 Z M 12.5,0 H 18 V 19 H 12.5 Z");
     private readonly Brush placeholder;
     private readonly Border card;
+    private readonly FrostedBackdrop backdrop;
     private Size designSize;
     private int design;
     private RevealAnimation? animation;
+    private bool frostedGlass;
     private readonly ScaleTransform fitToScreen = new ScaleTransform();
     private readonly PlayerRevealMotion reveal;
     private bool closing;
@@ -110,15 +112,18 @@ internal sealed class Player : IDisposable
 
         previous = Find<Button>("Previous");
         card = Find<Border>("Card");
+        backdrop = new FrostedBackdrop(card);
         var playerSurface = Find<Grid>("PlayerSurface");
         design = PlayerPreferences.LoadDesign();
         animation = PlayerPreferences.LoadAnimation();
+        frostedGlass = PlayerPreferences.LoadFrostedGlass();
         designSize = PlayerDesign.Apply(window, design);
         likeControl = new TrackLikeControl(Find<Button>("Like"), Find<System.Windows.Shapes.Path>("LikeGlyph"));
         playerSurface.LayoutTransform = fitToScreen;
         reveal = new PlayerRevealMotion(playerSurface, card, Find<Canvas>("LayoutSurface"),
-            Find<System.Windows.Shapes.Path>("IslandShadow"));
+            Find<System.Windows.Shapes.Path>("IslandShadow"), Find<Grid>("IslandShadowLayer"));
         playPause = Find<Button>("PlayPause");
+        playPause.Foreground = backdrop.Palette;
         next = Find<Button>("Next");
         title = Find<TextBlock>("TrackTitle");
         artist = Find<TextBlock>("TrackArtist");
@@ -271,6 +276,7 @@ internal sealed class Player : IDisposable
                 anchor = new DrawingRect(point.X - 7, point.Y - 7, 14, 14);
 
             PlaceWindow();
+            backdrop.Prepare(bounds, IsIsland && frostedGlass);
             double cardX = Math.Max(0, Math.Min(1, (anchor.Left + anchor.Width * 0.5 - bounds.Left) / bounds.Width));
             reveal.Prepare(SelectedAnimation, designSize, cardX, anchor.Top >= bounds.Bottom);
             window.Show();
@@ -385,6 +391,7 @@ internal sealed class Player : IDisposable
         if (volume.IsMouseCaptured) volume.ReleaseMouseCapture();
         SetVolumePopup(false, animate: false);
         window.Hide();
+        backdrop.Clear();
         hoverTimer.Stop();
         updateTimer.Stop();
         progressTimer.Stop();
@@ -396,7 +403,7 @@ internal sealed class Player : IDisposable
     {
         showingMenu = true;
         Hide();
-        var choice = tray.ShowMenu(point, design, SelectedAnimation);
+        var choice = tray.ShowMenu(point, design, SelectedAnimation, frostedGlass);
         showingMenu = false;
         int selected = (int)choice - TrayIcon.FirstDesignCommand;
         if (selected >= 0 && selected < PlayerDesign.Names.Length)
@@ -405,7 +412,7 @@ internal sealed class Player : IDisposable
             design = selected;
             UpdateArtistLinks(displayedTrack);
             SetVolumePopup(false, animate: false);
-            CoverPalette.Apply(card, artwork, cover, IsIsland, false);
+            CoverPalette.Apply(backdrop.Palette, artwork, cover, IsIsland, false);
             PlayerPreferences.SaveDesign(design);
             Show(point, true);
             return;
@@ -415,6 +422,13 @@ internal sealed class Player : IDisposable
         {
             animation = (RevealAnimation)animationIndex;
             PlayerPreferences.SaveAnimation(animation.Value);
+            Show(point, true);
+            return;
+        }
+        if (choice == TrayIcon.ToggleFrostedGlassCommand)
+        {
+            frostedGlass = !frostedGlass;
+            PlayerPreferences.SaveFrostedGlass(frostedGlass);
             Show(point, true);
             return;
         }
@@ -519,7 +533,7 @@ internal sealed class Player : IDisposable
             cover = image;
             artwork.Background = cover == null ? placeholder : new ImageBrush(cover) { Stretch = Stretch.UniformToFill };
             artworkPlaceholder.Visibility = cover == null ? Visibility.Visible : Visibility.Collapsed;
-            CoverPalette.Apply(card, artwork, cover, IsIsland, window.IsVisible);
+            CoverPalette.Apply(backdrop.Palette, artwork, cover, IsIsland, window.IsVisible);
         }
 
         if (playbackIntentTrack != null && (!playbackIntentTrack.IsSameTrack(track) ||

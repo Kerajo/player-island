@@ -19,8 +19,11 @@ internal static class PlayerPreferences
         return index < 0 ? (RevealAnimation?)null : (RevealAnimation)index;
     }
 
+    public static bool LoadFrostedGlass() { return LoadIndex("FrostedGlass", 2, 1) == 1; }
+
     public static void SaveDesign(int design) { SaveIndex("Design", design); }
     public static void SaveAnimation(RevealAnimation animation) { SaveIndex("Animation", (int)animation); }
+    public static void SaveFrostedGlass(bool enabled) { SaveIndex("FrostedGlass", enabled ? 1 : 0); }
 
     private static int LoadIndex(string name, int count, int fallback)
     {
