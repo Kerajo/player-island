@@ -12,7 +12,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DrawingPoint = System.Drawing.Point;
@@ -58,14 +57,15 @@ internal sealed class Player : IDisposable
     private readonly Geometry pause = Geometry.Parse("M 2,0 H 7.5 V 19 H 2 Z M 12.5,0 H 18 V 19 H 12.5 Z");
     private readonly Brush placeholder;
     private readonly Border card;
-    private readonly Grid playerSurface;
     private Size designSize;
     private int design;
+    private RevealAnimation? animation;
     private readonly ScaleTransform fitToScreen = new ScaleTransform();
-    private readonly ScaleTransform revealScale = new ScaleTransform(1, 1);
+    private readonly PlayerRevealMotion reveal;
     private bool closing;
-    private int transition;
     private readonly Button previous, playPause, next;
+    private readonly Button openRelease;
+    private bool openingLink;
     private readonly TextBlock title, artist, albumContext, elapsed, duration, volumeValue;
     private readonly Border artwork;
     private readonly FrameworkElement artworkPlaceholder;
@@ -82,6 +82,7 @@ internal sealed class Player : IDisposable
     private readonly Button connectVolume;
     private readonly Button speaker;
     private readonly Border volumePanel;
+    private readonly VolumePopupMotion volumePopup;
     private readonly Stopwatch outsideVolume = new Stopwatch();
     private bool volumeOpenedWithoutPointer;
     private bool connectingVolume;
@@ -109,20 +110,28 @@ internal sealed class Player : IDisposable
 
         previous = Find<Button>("Previous");
         card = Find<Border>("Card");
-        playerSurface = Find<Grid>("PlayerSurface");
-        design = DesignPreference.Load();
+        var playerSurface = Find<Grid>("PlayerSurface");
+        design = PlayerPreferences.LoadDesign();
+        animation = PlayerPreferences.LoadAnimation();
         designSize = PlayerDesign.Apply(window, design);
         likeControl = new TrackLikeControl(Find<Button>("Like"), Find<System.Windows.Shapes.Path>("LikeGlyph"));
         playerSurface.LayoutTransform = fitToScreen;
-        playerSurface.RenderTransform = revealScale;
+        reveal = new PlayerRevealMotion(playerSurface, card, Find<Canvas>("LayoutSurface"),
+            Find<System.Windows.Shapes.Path>("IslandShadow"));
         playPause = Find<Button>("PlayPause");
         next = Find<Button>("Next");
         title = Find<TextBlock>("TrackTitle");
         artist = Find<TextBlock>("TrackArtist");
+        openRelease = Find<Button>("OpenRelease");
         albumContext = Find<TextBlock>("AlbumContext");
         elapsed = Find<TextBlock>("Elapsed");
         duration = Find<TextBlock>("Duration");
         artwork = Find<Border>("Artwork");
+        var openArtwork = Find<Button>("OpenArtwork");
+        PlayerLinkMotion.AttachArtwork(openArtwork, artwork);
+        PlayerLinkMotion.AttachTitle(openRelease, title);
+        openArtwork.Click += (sender, args) => OpenMusic();
+        openRelease.Click += (sender, args) => OpenTrackLink(null);
         placeholder = artwork.Background;
         artworkPlaceholder = Find<FrameworkElement>("ArtworkPlaceholder");
         seekBar = Find<Slider>("SeekBar");
@@ -132,6 +141,7 @@ internal sealed class Player : IDisposable
         connectVolume = Find<Button>("ConnectVolume");
         speaker = Find<Button>("Speaker");
         volumePanel = Find<Border>("VolumeBar");
+        volumePopup = new VolumePopupMotion(volumePanel);
         speaker.MouseEnter += (sender, args) =>
         {
             if (!IsVolumePopupOpen && !seekBar.IsMouseCaptured) SetVolumePopup(true);
@@ -143,7 +153,7 @@ internal sealed class Player : IDisposable
         };
         volume.PreviewKeyDown += StepSlider;
         seekBar.PreviewKeyDown += StepSlider;
-        SetVolumePopup(false);
+        SetVolumePopup(false, animate: false);
         connectVolume.Click += (sender, args) => ConnectVolume();
 
         previous.Click += async (sender, args) => await SendAsync(PlaybackCommand.Previous);
@@ -220,14 +230,23 @@ internal sealed class Player : IDisposable
     private T Find<T>(string name) where T : FrameworkElement { return (T)window.FindName(name); }
 
     private bool IsIsland { get { return design == PlayerDesign.IslandIndex; } }
-    private bool IsVolumePopupOpen { get { return IsIsland && volumePanel.Visibility == Visibility.Visible; } }
+    private RevealAnimation SelectedAnimation
+    {
+        get { return animation ?? (IsIsland ? RevealAnimation.Capsule : RevealAnimation.Standard); }
+    }
+    private bool IsVolumePopupOpen { get { return IsIsland && volumePopup.IsOpen; } }
 
-    private void SetVolumePopup(bool open, bool focus = false)
+    private void SetVolumePopup(bool open, bool focus = false, bool animate = true)
     {
         outsideVolume.Reset();
         volumeOpenedWithoutPointer = open && focus;
-        if (!IsIsland) return;
-        volumePanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!IsIsland)
+        {
+            if (!animate) volumePopup.ResetInline();
+            return;
+        }
+        if (!open && animate && window.IsActive && volumePanel.IsKeyboardFocusWithin) speaker.Focus();
+        volumePopup.SetOpen(open, animate && window.IsVisible);
         string label = open ? "Закрыть громкость" : "Открыть громкость";
         AutomationProperties.SetName(speaker, label);
         if (open)
@@ -252,13 +271,8 @@ internal sealed class Player : IDisposable
                 anchor = new DrawingRect(point.X - 7, point.Y - 7, 14, 14);
 
             PlaceWindow();
-            var shadow = card.Margin;
             double cardX = Math.Max(0, Math.Min(1, (anchor.Left + anchor.Width * 0.5 - bounds.Left) / bounds.Width));
-            playerSurface.RenderTransformOrigin = new Point(
-                (shadow.Left + cardX * designSize.Width) / (shadow.Left + designSize.Width + shadow.Right),
-                (shadow.Top + (anchor.Top >= bounds.Bottom ? designSize.Height : 0)) /
-                    (shadow.Top + designSize.Height + shadow.Bottom));
-            SetReveal(SystemParameters.ClientAreaAnimation ? 0 : 1, SystemParameters.ClientAreaAnimation ? 0.96 : 1);
+            reveal.Prepare(SelectedAnimation, designSize, cardX, anchor.Top >= bounds.Bottom);
             window.Show();
             PlaceWindow();
             AnimateVisibility(true);
@@ -355,55 +369,21 @@ internal sealed class Player : IDisposable
             SetVolumePopup(false);
     }
 
-    private void SetReveal(double opacity, double scale)
-    {
-        playerSurface.BeginAnimation(UIElement.OpacityProperty, null);
-        revealScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        revealScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        playerSurface.Opacity = opacity;
-        revealScale.ScaleX = revealScale.ScaleY = scale;
-    }
-
     private void AnimateVisibility(bool opening)
     {
         closing = !opening;
-        int current = ++transition;
-        var targetOpacity = opening ? 1.0 : 0.0;
-        var targetScale = opening ? 1.0 : 0.96;
-        var fromOpacity = playerSurface.Opacity;
-        var fromScale = revealScale.ScaleX;
-        if (!SystemParameters.ClientAreaAnimation)
-        {
-            SetReveal(targetOpacity, targetScale);
-            if (!opening) Hide();
-            return;
-        }
-
-        var time = TimeSpan.FromMilliseconds(Math.Max(1, (opening ? 210 : 130) * Math.Abs(targetOpacity - fromOpacity)));
-        var easing = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn };
-        SetReveal(fromOpacity, fromScale);
-        var fade = new DoubleAnimation(fromOpacity, targetOpacity, time) { EasingFunction = easing };
-        var scale = new DoubleAnimation(fromScale, targetScale, time) { EasingFunction = easing };
-        fade.Completed += (sender, args) =>
-        {
-            if (current != transition) return;
-            SetReveal(targetOpacity, targetScale);
-            if (!opening) Hide();
-        };
-        playerSurface.BeginAnimation(UIElement.OpacityProperty, fade);
-        revealScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
-        revealScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+        reveal.SetOpen(opening, Hide);
     }
 
     private void Hide()
     {
         session.Changed -= OnSessionChanged;
-        transition++;
+        reveal.Cancel();
         closing = false;
         keyboardOpen = false;
         if (seekBar.IsMouseCaptured) seekBar.ReleaseMouseCapture();
         if (volume.IsMouseCaptured) volume.ReleaseMouseCapture();
-        SetVolumePopup(false);
+        SetVolumePopup(false, animate: false);
         window.Hide();
         hoverTimer.Stop();
         updateTimer.Stop();
@@ -416,16 +396,25 @@ internal sealed class Player : IDisposable
     {
         showingMenu = true;
         Hide();
-        var choice = tray.ShowMenu(point, design);
+        var choice = tray.ShowMenu(point, design, SelectedAnimation);
         showingMenu = false;
         int selected = (int)choice - TrayIcon.FirstDesignCommand;
         if (selected >= 0 && selected < PlayerDesign.Names.Length)
         {
             designSize = PlayerDesign.Apply(window, selected);
             design = selected;
-            SetVolumePopup(false);
-            CoverPalette.Apply(card, cover, false);
-            DesignPreference.Save(design);
+            UpdateArtistLinks(displayedTrack);
+            SetVolumePopup(false, animate: false);
+            CoverPalette.Apply(card, artwork, cover, IsIsland, false);
+            PlayerPreferences.SaveDesign(design);
+            Show(point, true);
+            return;
+        }
+        int animationIndex = (int)choice - TrayIcon.FirstAnimationCommand;
+        if (animationIndex >= 0 && animationIndex < PlayerRevealMotion.Names.Length)
+        {
+            animation = (RevealAnimation)animationIndex;
+            PlayerPreferences.SaveAnimation(animation.Value);
             Show(point, true);
             return;
         }
@@ -438,6 +427,23 @@ internal sealed class Player : IDisposable
         Hide();
         try { MusicApp.Open(); }
         catch (Exception error) { Trace.WriteLine(error); }
+    }
+
+    private async void OpenTrackLink(int? artistOffset)
+    {
+        var track = displayedTrack;
+        if (track == null || openingLink) return;
+        openingLink = true;
+        Hide();
+        try { await Task.Run(() => MusicNavigation.Open(track, artistOffset)); }
+        catch (Exception error) { Trace.WriteLine(error); }
+        finally { openingLink = false; }
+    }
+
+    private void UpdateArtistLinks(TrackSnapshot track)
+    {
+        PlayerLinkMotion.SetArtists(artist, track == null ? "Здесь появится текущий трек" : TextOr(track.Artist, ""),
+            track != null, offset => OpenTrackLink(offset));
     }
 
     private void Refresh()
@@ -501,7 +507,8 @@ internal sealed class Player : IDisposable
             var album = track == null ? null : track.Album;
             albumContext.Text = string.IsNullOrWhiteSpace(album) ? "Яндекс Музыка" : "Альбом «" + album.Trim() + "»";
             title.Text = track == null ? "Включите музыку" : TextOr(track.Title, "Яндекс Музыка");
-            artist.Text = track == null ? "Здесь появится текущий трек" : TextOr(track.Artist, "");
+            openRelease.IsEnabled = track != null && !string.IsNullOrWhiteSpace(track.Title);
+            UpdateArtistLinks(track);
         }
 
         var image = track == null ? null : track.Cover;
@@ -512,7 +519,7 @@ internal sealed class Player : IDisposable
             cover = image;
             artwork.Background = cover == null ? placeholder : new ImageBrush(cover) { Stretch = Stretch.UniformToFill };
             artworkPlaceholder.Visibility = cover == null ? Visibility.Visible : Visibility.Collapsed;
-            CoverPalette.Apply(card, cover, window.IsVisible);
+            CoverPalette.Apply(card, artwork, cover, IsIsland, window.IsVisible);
         }
 
         if (playbackIntentTrack != null && (!playbackIntentTrack.IsSameTrack(track) ||

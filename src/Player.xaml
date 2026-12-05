@@ -8,6 +8,7 @@
     <SolidColorBrush x:Key="Text" Color="White" />
     <SolidColorBrush x:Key="Muted" Color="#BDFFFFFF" />
     <SolidColorBrush x:Key="ArtistText" Color="#D0FFFFFF" />
+    <SolidColorBrush x:Key="IslandArtistText" Color="#B3FFFFFF" />
     <SolidColorBrush x:Key="ControlFill" Color="#F5F5F2" />
     <SolidColorBrush x:Key="TrackRail" Color="#43FFFFFF" />
     <SolidColorBrush x:Key="TrackFill" Color="#E6FFFFFF" />
@@ -45,6 +46,19 @@
                 <Setter Property="Opacity" Value="0.36" />
               </Trigger>
             </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="MediaLinkButton" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusVisualStyle" Value="{StaticResource ButtonKeyboardFocus}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="Transparent">
+              <ContentPresenter />
+            </Border>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -178,28 +192,20 @@
               </Track>
             </Grid>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
-              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
-              <Trigger Property="IsMouseCaptureWithin" Value="True"><Setter TargetName="Handle" Property="Opacity" Value="1" /></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RailSurface" Property="Opacity" Value="0.45" /></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
-      <Style.Triggers>
-        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
-        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
-        <Trigger Property="IsMouseCaptureWithin" Value="True"><Setter Property="Foreground" Value="{StaticResource MusicYellow}" /></Trigger>
-      </Style.Triggers>
     </Style>
   </Window.Resources>
 
   <Grid x:Name="PlayerSurface">
-    <Border x:Name="IslandShadow" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="32" Background="#233D39">
-      <Border.Effect>
+    <Path x:Name="IslandShadow" Visibility="Collapsed" IsHitTestVisible="False" Stretch="None" Fill="#233D39">
+      <Path.Effect>
         <DropShadowEffect BlurRadius="28" ShadowDepth="12" Direction="270" Color="#233D39" Opacity="0.49" />
-      </Border.Effect>
-    </Border>
+      </Path.Effect>
+    </Path>
   <Border x:Name="Card" CornerRadius="22" BorderThickness="1" BorderBrush="#21FFFFFF" Background="#242120">
     <Canvas x:Name="LayoutSurface" Width="318" Height="516">
       <Grid x:Name="IslandHighlights" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="-1">
@@ -265,6 +271,8 @@
         </Button>
       </Grid>
 
+      <Button x:Name="OpenArtwork" Style="{StaticResource MediaLinkButton}"
+              AutomationProperties.Name="Открыть Яндекс Музыку">
       <Border x:Name="Artwork" CornerRadius="11" BorderThickness="1" BorderBrush="#1AFFFFFF" SnapsToDevicePixels="True"
               RenderOptions.BitmapScalingMode="HighQuality">
         <Border.Background>
@@ -284,6 +292,7 @@
         </Grid>
         </Viewbox>
       </Border>
+      </Button>
 
       <Ellipse x:Name="RecordSpindle" Visibility="Collapsed" Fill="#242327" Stroke="#64FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
       <Border x:Name="PosterShade" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="21,21,0,0">
@@ -300,8 +309,11 @@
       </Border>
       <Grid x:Name="TrackCaption">
         <StackPanel VerticalAlignment="Center">
-          <TextBlock x:Name="TrackTitle" Text="Включите музыку" FontSize="23" FontWeight="Bold" Foreground="{StaticResource Text}"
-                     TextTrimming="CharacterEllipsis" />
+          <Button x:Name="OpenRelease" Style="{StaticResource MediaLinkButton}" HorizontalAlignment="Left" IsEnabled="False"
+                  AutomationProperties.Name="Открыть релиз в Яндекс Музыке">
+            <TextBlock x:Name="TrackTitle" Text="Включите музыку" FontSize="23" FontWeight="Bold" Foreground="{StaticResource Text}"
+                       TextTrimming="CharacterEllipsis" />
+          </Button>
           <TextBlock x:Name="TrackArtist" Text="Здесь появится текущий трек" FontSize="14" Foreground="{StaticResource ArtistText}"
                      Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
         </StackPanel>

@@ -61,31 +61,41 @@ internal sealed class TrayIcon : IDisposable
     }
 
     public const int FirstDesignCommand = 10;
+    public const int FirstAnimationCommand = 20;
 
-    public uint ShowMenu(Point point, int selectedDesign)
+    public uint ShowMenu(Point point, int selectedDesign, RevealAnimation selectedAnimation)
     {
-        var menu = CreatePopupMenu();
+        var menu = CreateMenu(selectedDesign, selectedAnimation);
         if (menu == IntPtr.Zero) return 0;
         try
         {
-            AppendMenu(menu, 0, new UIntPtr(1), "Открыть мини-плеер");
-            var designs = CreatePopupMenu();
-            if (designs != IntPtr.Zero)
-            {
-                for (int i = 0; i < PlayerDesign.Names.Length; i++)
-                    AppendMenu(designs, i == selectedDesign ? 0x8u : 0u,
-                        new UIntPtr((uint)(FirstDesignCommand + i)), PlayerDesign.Names[i]);
-                if (!AppendMenu(menu, 0x10, new UIntPtr(unchecked((ulong)designs.ToInt64())), "Оформление"))
-                    DestroyMenu(designs);
-            }
-            AppendMenu(menu, 0x800, UIntPtr.Zero, null); // MF_SEPARATOR.
-            AppendMenu(menu, 0, new UIntPtr(2), "Выход");
             SetForegroundWindow(receiver.Handle);
             var result = TrackPopupMenu(menu, 0x0102, point.X, point.Y, 0, receiver.Handle, IntPtr.Zero);
             PostMessage(receiver.Handle, 0, IntPtr.Zero, IntPtr.Zero);
             return result;
         }
         finally { DestroyMenu(menu); }
+    }
+
+    private static IntPtr CreateMenu(int selectedDesign, RevealAnimation selectedAnimation)
+    {
+        var menu = CreatePopupMenu();
+        if (menu == IntPtr.Zero) return menu;
+        AppendMenu(menu, 0, new UIntPtr(1), "Открыть мини-плеер");
+        AppendChoices(menu, "Оформление", PlayerDesign.Names, FirstDesignCommand, selectedDesign);
+        AppendChoices(menu, "Анимация", PlayerRevealMotion.Names, FirstAnimationCommand, (int)selectedAnimation);
+        AppendMenu(menu, 0x800, UIntPtr.Zero, null); // MF_SEPARATOR.
+        AppendMenu(menu, 0, new UIntPtr(2), "Выход");
+        return menu;
+    }
+
+    private static void AppendChoices(IntPtr menu, string title, string[] choices, int firstCommand, int selected)
+    {
+        var submenu = CreatePopupMenu();
+        if (submenu == IntPtr.Zero) return;
+        for (int i = 0; i < choices.Length; i++)
+            AppendMenu(submenu, i == selected ? 0x8u : 0u, new UIntPtr((uint)(firstCommand + i)), choices[i]);
+        if (!AppendMenu(menu, 0x10, new UIntPtr(unchecked((ulong)submenu.ToInt64())), title)) DestroyMenu(submenu);
     }
 
     public void Dispose()

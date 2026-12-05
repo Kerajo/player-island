@@ -346,6 +346,16 @@ internal sealed class TrackSnapshot
     public double PlaybackRate = 1;
     public TimeSpan Duration, Position, SeekMinimum, SeekMaximum;
 
+    internal bool IsCurrent()
+    {
+        if (SourceSession == null) return false;
+        var pending = MusicSession.Complete(SourceSession.TryGetMediaPropertiesAsync());
+        if (!((IAsyncResult)pending).AsyncWaitHandle.WaitOne(500)) return false;
+        var info = pending.GetAwaiter().GetResult();
+        return info != null && info.Title == Title && info.Artist == Artist &&
+            info.AlbumTitle == Album && info.TrackNumber == TrackNumber;
+    }
+
     public bool IsSameTrack(TrackSnapshot other)
     {
         return other != null && ReferenceEquals(SourceSession, other.SourceSession) &&

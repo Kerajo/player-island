@@ -80,7 +80,7 @@ internal static class PlayerDesign
         Place(window, "Speaker", island ? new Rect(284, 134, 40, 40) : Rect.Empty);
 
         Place(window, "PlayerHeader", layout.Header);
-        Place(window, "Artwork", layout.Cover);
+        Place(window, "OpenArtwork", layout.Cover);
         Place(window, "TrackCaption", layout.Caption);
         Place(window, "Like", layout.Heart);
         Place(window, "Timeline", layout.Timeline);
@@ -92,6 +92,7 @@ internal static class PlayerDesign
         artwork.CornerRadius = island ? new CornerRadius(12) : record ? new CornerRadius(layout.Cover.Width / 2) :
             layout.Poster ? new CornerRadius(21, 21, 0, 0) : new CornerRadius(10);
         artwork.BorderThickness = new Thickness(layout.Poster || island ? 0 : 1);
+        artwork.BorderBrush = new SolidColorBrush(Color.FromArgb(island ? (byte)38 : (byte)26, 255, 255, 255));
         Place(window, "PosterShade", layout.Poster ? layout.Cover : Rect.Empty);
         Place(window, "VinylDisc", layout.Disc);
         Place(window, "RecordSpindle", record ? new Rect(layout.Cover.Left + layout.Cover.Width / 2 - 4,

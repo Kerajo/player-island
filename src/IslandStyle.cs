@@ -21,7 +21,7 @@ internal static class IslandStyle
         if (active) LoadResources(window);
         var card = (Border)window.FindName("Card");
         card.Margin = active ? PlayerDesign.ShadowMargin : new Thickness();
-        var shadow = (Border)window.FindName("IslandShadow");
+        var shadow = (FrameworkElement)window.FindName("IslandShadow");
         shadow.Margin = card.Margin;
         shadow.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         card.BorderThickness = new Thickness(active ? 0 : 1);
@@ -79,8 +79,7 @@ internal static class IslandStyle
         title.FontWeight = active ? FontWeights.SemiBold : FontWeights.Bold;
         artist.FontWeight = active ? FontWeights.Medium : FontWeights.Normal;
         title.Opacity = active ? 0.95 : 1;
-        artist.Foreground = active ? Brushes.White : (Brush)window.FindResource("ArtistText");
-        artist.Opacity = active ? 0.70 : 1;
+        artist.Foreground = (Brush)window.FindResource(active ? "IslandArtistText" : "ArtistText");
         artist.FontSize = active ? 13 : 14;
         LineHeight(title, active ? 20 : double.NaN);
         LineHeight(artist, active ? 15 : double.NaN);
@@ -124,7 +123,7 @@ internal static class IslandStyle
         int count = starts.Length;
         if (title && count != 0)
         {
-            var caption = (FrameworkElement)((FrameworkElement)text.Parent).Parent;
+            var caption = (FrameworkElement)((FrameworkElement)((FrameworkElement)text.Parent).Parent).Parent;
             var type = new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch);
             // Give the native ellipsis just the width reclaimed by visible gaps.
             int lo = 0, hi = count;
@@ -164,6 +163,8 @@ internal static class IslandStyle
         var volume = (Slider)window.FindName("Volume");
         var sliderStyle = (Style)window.FindResource(active ? "IslandSlider" : "VolumeStyle");
         seek.Style = volume.Style = sliderStyle;
+        IslandSliderMotion.SetEnabled(seek, active);
+        IslandSliderMotion.SetEnabled(volume, active);
         seek.Margin = active ? new Thickness() : new Thickness(-7, -5, -7, 0);
         seek.Height = active ? 18 : 22;
         seek.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
@@ -210,7 +211,7 @@ internal static class IslandStyle
         if (SystemParameters.ClientAreaAnimation) scale.BeginAnimation(property, Transition(before, target));
     }
 
-    private static DoubleAnimationUsingKeyFrames Transition(double from, double to)
+    internal static DoubleAnimationUsingKeyFrames Transition(double from, double to)
     {
         var animation = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(from, KeyTime.FromTimeSpan(TimeSpan.Zero)));

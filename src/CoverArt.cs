@@ -97,22 +97,10 @@ internal sealed class CoverArt
     {
         try
         {
-            string query = title + " " + artist;
-            if (query.Length > 600) return null;
-            var url = "https://api.music.yandex.net/search?type=track&page=0&nocorrect=false&text=" +
-                Uri.EscapeDataString(query);
-            var bytes = Fetch(url, 2 * 1024 * 1024, token);
-            var response = new JavaScriptSerializer().Deserialize<SearchResponse>(Encoding.UTF8.GetString(bytes));
-            if (response == null || response.result == null || response.result.tracks == null ||
-                response.result.tracks.results == null) return null;
             var tried = new HashSet<string>();
-            foreach (var track in response.result.tracks.results)
+            foreach (var track in MatchingTracks(title, artist, album, token))
             {
-                if (track == null || !(Matches(track.title, title) ||
-                    Matches(track.title + " (" + track.version + ")", title)) || track.artists == null ||
-                    !Matches(string.Join(", ", track.artists.Where(a => a != null).Select(a => a.name)), artist)) continue;
-                var release = (track.albums ?? new Release[0]).FirstOrDefault(a => a != null && Matches(a.title, album));
-                if (!string.IsNullOrWhiteSpace(album) && release == null) continue;
+                var release = track.MatchingRelease(album);
                 string path = track.coverUri ?? (release == null ? null : release.coverUri);
                 if (path == null || !path.EndsWith("/%%", StringComparison.Ordinal) || !tried.Add(path)) continue;
                 Uri image;
@@ -128,6 +116,25 @@ internal sealed class CoverArt
         }
         catch (Exception error) { Trace.WriteLine(error.Message); }
         return null;
+    }
+
+    internal static IEnumerable<Track> MatchingTracks(string title, string artist, string album, CancellationToken token)
+    {
+        string query = title + " " + artist;
+        if (query.Length > 600 || string.IsNullOrWhiteSpace(title)) yield break;
+        var url = "https://api.music.yandex.net/search?type=track&page=0&nocorrect=false&text=" +
+            Uri.EscapeDataString(query);
+        var bytes = Fetch(url, 2 * 1024 * 1024, token);
+        var response = new JavaScriptSerializer().Deserialize<SearchResponse>(Encoding.UTF8.GetString(bytes));
+        var tracks = response == null || response.result == null ? null : response.result.tracks;
+        if (tracks == null || tracks.results == null) yield break;
+        foreach (var track in tracks.results)
+        {
+            if (track == null || !(Matches(track.title, title) ||
+                Matches(track.title + " (" + track.version + ")", title)) || track.artists == null ||
+                !Matches(string.Join(", ", track.artists.Where(a => a != null).Select(a => a.name)), artist)) continue;
+            if (string.IsNullOrWhiteSpace(album) || track.MatchingRelease(album) != null) yield return track;
+        }
     }
 
     private static bool Matches(string left, string right)
@@ -204,14 +211,21 @@ internal sealed class CoverArt
     private sealed class SearchResponse { public SearchResult result { get; set; } }
     private sealed class SearchResult { public Tracks tracks { get; set; } }
     private sealed class Tracks { public Track[] results { get; set; } }
-    private sealed class Track
+    internal sealed class Track
     {
+        public string id { get; set; }
         public string title { get; set; }
         public string version { get; set; }
         public string coverUri { get; set; }
         public Artist[] artists { get; set; }
         public Release[] albums { get; set; }
+
+        public Release MatchingRelease(string album)
+        {
+            var releases = albums ?? new Release[0];
+            return releases.FirstOrDefault(a => a != null && Matches(a.title, album));
+        }
     }
-    private sealed class Artist { public string name { get; set; } }
-    private sealed class Release { public string title { get; set; } public string coverUri { get; set; } }
+    internal sealed class Artist { public long id { get; set; } public string name { get; set; } }
+    internal sealed class Release { public long id { get; set; } public string title { get; set; } public string coverUri { get; set; } }
 }

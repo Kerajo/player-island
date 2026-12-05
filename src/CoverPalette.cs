@@ -10,7 +10,7 @@ internal static class CoverPalette
 {
     private static readonly Color IdleColor = Color.FromRgb(36, 33, 32);
 
-    public static void Apply(Border card, BitmapSource cover, bool animate)
+    public static void Apply(Border card, Border artwork, BitmapSource cover, bool separateArtwork, bool animate)
     {
         var brush = (SolidColorBrush)card.Background;
         if (brush.IsFrozen)
@@ -19,7 +19,9 @@ internal static class CoverPalette
             card.Background = brush;
         }
 
-        var next = cover == null ? IdleColor : SurfaceColor(cover);
+        bool needsOutline = false;
+        var next = cover == null ? IdleColor : SurfaceColor(cover, separateArtwork, out needsOutline);
+        if (separateArtwork) artwork.BorderThickness = new Thickness(needsOutline ? 1 : 0);
         var from = brush.Color;
         brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
         brush.Color = next;
@@ -34,8 +36,15 @@ internal static class CoverPalette
         }
     }
 
-    private static Color SurfaceColor(BitmapSource cover)
+    private static Color SurfaceColor(BitmapSource cover, bool separateArtwork, out bool needsOutline)
     {
+        // Sample the part shown by UniformToFill on the square artwork.
+        if (separateArtwork && cover.PixelWidth != cover.PixelHeight)
+        {
+            int side = Math.Min(cover.PixelWidth, cover.PixelHeight);
+            cover = new CroppedBitmap(cover, new Int32Rect((cover.PixelWidth - side) / 2,
+                (cover.PixelHeight - side) / 2, side, side));
+        }
         // Keep the work bounded even for high-resolution album art.
         int width = Math.Min(32, cover.PixelWidth);
         int height = Math.Min(32, cover.PixelHeight);
@@ -45,6 +54,71 @@ internal static class CoverPalette
         int stride = bitmap.PixelWidth * 4;
         var pixels = new byte[stride * bitmap.PixelHeight];
         bitmap.CopyPixels(pixels, stride, 0);
+
+        var color = DominantShade(pixels);
+        needsOutline = false;
+        if (!separateArtwork) return color;
+
+        var edges = SampleEdges(pixels, bitmap.PixelWidth, bitmap.PixelHeight);
+        double proximity = EdgeProximity(edges, color);
+        const double noticeableMerge = 0.18;
+        if (proximity < noticeableMerge) return color;
+
+        double level = Luma(color);
+        var darker = Tinted(Math.Max(14, level * 0.52), color, 0.56);
+        var lighter = Tinted(Math.Min(77, level + 36), color, 0.52);
+        double darkProximity = EdgeProximity(edges, darker);
+        double lightProximity = EdgeProximity(edges, lighter);
+        // Keep the cover's hue and favour the darker shade when both separate it equally well.
+        if (darkProximity < proximity || lightProximity < proximity)
+        {
+            color = darkProximity <= lightProximity ? darker : lighter;
+            proximity = Math.Min(darkProximity, lightProximity);
+        }
+        needsOutline = proximity >= noticeableMerge;
+        return color;
+    }
+
+    private static List<Color> SampleEdges(byte[] pixels, int width, int height)
+    {
+        // Skip the rounded corners when comparing the artwork to the card.
+        int side = Math.Min(width, height);
+        int left = (width - side) / 2, top = (height - side) / 2;
+        int inset = side / 24, corner = side / 8;
+        int right = left + side - 1, bottom = top + side - 1;
+        var edges = new List<Color>(side * 4);
+        for (int i = corner; i < side - corner; i++)
+        {
+            AddEdgePixel(edges, pixels, width, left + i, top + inset);
+            AddEdgePixel(edges, pixels, width, left + i, bottom - inset);
+            AddEdgePixel(edges, pixels, width, left + inset, top + i);
+            AddEdgePixel(edges, pixels, width, right - inset, top + i);
+        }
+        return edges;
+    }
+
+    private static void AddEdgePixel(List<Color> edges, byte[] pixels, int width, int x, int y)
+    {
+        int i = (y * width + x) * 4;
+        if (pixels[i + 3] >= 128)
+            edges.Add(Color.FromRgb(pixels[i + 2], pixels[i + 1], pixels[i]));
+    }
+
+    private static double EdgeProximity(List<Color> edges, Color background)
+    {
+        const double visibleDifferenceSquared = 30 * 30;
+        double total = 0;
+        foreach (var edge in edges)
+        {
+            int r = edge.R - background.R, g = edge.G - background.G, b = edge.B - background.B;
+            double distance = 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
+            total += Math.Max(0, 1 - distance / visibleDifferenceSquared);
+        }
+        return total / Math.Max(1, edges.Count);
+    }
+
+    private static Color DominantShade(byte[] pixels)
+    {
 
         // Vote by hue, keeping neutral artwork in its own group. A few bright details
         // should not turn a mostly black sleeve into a brightly colored surface.
