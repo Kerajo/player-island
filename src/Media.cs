@@ -25,6 +25,11 @@ internal static class MusicApp
     public static void Open()
     {
         if (MusicWindows.TryShow()) return;
+        Launch();
+    }
+
+    internal static void Launch()
+    {
         var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Яндекс Музыка.lnk");
         if (File.Exists(shortcut)) Process.Start(shortcut);
         else Process.Start("explorer.exe", @"shell:AppsFolder\" + AppId);
@@ -93,13 +98,15 @@ internal sealed class MusicSession : IDisposable
         var timeline = session.GetTimelineProperties();
         var controls = playback.Controls;
         var playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        double rate = playback.PlaybackRate ?? 1;
+        if (double.IsNaN(rate) || double.IsInfinity(rate) || rate < 0) rate = 1;
         var duration = timeline.EndTime - timeline.StartTime;
         var position = timeline.Position - timeline.StartTime;
         if (playing && duration > TimeSpan.Zero && timeline.LastUpdatedTime > DateTimeOffset.MinValue)
         {
             var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
             if (elapsed > TimeSpan.Zero)
-                position += TimeSpan.FromSeconds(elapsed.TotalSeconds * (playback.PlaybackRate ?? 1));
+                position += TimeSpan.FromSeconds(elapsed.TotalSeconds * rate);
         }
 
         TimeSpan minimum, maximum;
@@ -113,6 +120,7 @@ internal sealed class MusicSession : IDisposable
             TrackNumber = trackNumber,
             Cover = artwork.Current ?? cover,
             Playing = playing,
+            PlaybackRate = rate,
             CanToggle = controls.IsPlayPauseToggleEnabled || (playing ? controls.IsPauseEnabled : controls.IsPlayEnabled),
             CanGoBack = controls.IsPreviousEnabled,
             CanGoForward = controls.IsNextEnabled,
@@ -167,6 +175,11 @@ internal sealed class MusicSession : IDisposable
         if (ReferenceEquals(sender, session)) NotifyChanged();
     }
 
+    private void OnTimelineChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, session)) NotifyChanged();
+    }
+
     private void NotifyChanged()
     {
         var handler = Changed;
@@ -184,6 +197,8 @@ internal sealed class MusicSession : IDisposable
             catch (Exception error) { Trace.WriteLine(error); }
             try { previous.PlaybackInfoChanged -= OnPlaybackInfoChanged; }
             catch (Exception error) { Trace.WriteLine(error); }
+            try { previous.TimelinePropertiesChanged -= OnTimelineChanged; }
+            catch (Exception error) { Trace.WriteLine(error); }
         }
         title = artist = album = null;
         trackNumber = 0;
@@ -194,6 +209,7 @@ internal sealed class MusicSession : IDisposable
         {
             next.MediaPropertiesChanged += OnMediaPropertiesChanged;
             next.PlaybackInfoChanged += OnPlaybackInfoChanged;
+            next.TimelinePropertiesChanged += OnTimelineChanged;
         }
         Interlocked.Exchange(ref metadataChanged, 1);
     }
@@ -327,6 +343,7 @@ internal sealed class TrackSnapshot
     public string Title, Artist;
     public BitmapSource Cover;
     public bool Playing, CanToggle, CanGoBack, CanGoForward, CanSeek;
+    public double PlaybackRate = 1;
     public TimeSpan Duration, Position, SeekMinimum, SeekMaximum;
 
     public bool IsSameTrack(TrackSnapshot other)

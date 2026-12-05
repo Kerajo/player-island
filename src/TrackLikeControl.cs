@@ -47,9 +47,9 @@ internal sealed class TrackLikeControl
         try
         {
             bool? value = await Task.Run(() => MusicLikes.Read(expected));
-            if (started != readRevision) return;
+            if (started != readRevision || !value.HasValue) return;
             liked = value;
-            if (value.HasValue) writeFailed = false;
+            writeFailed = false;
             Render();
         }
         catch (Exception error) { Trace.WriteLine(error); }
@@ -80,15 +80,10 @@ internal sealed class TrackLikeControl
                 var expected = track;
                 int generation = trackRevision;
                 bool target = requested.Value;
-                bool needsConnection = !liked.HasValue;
                 bool? result = null;
                 try
                 {
-                    result = await Task.Run(() =>
-                    {
-                        if (needsConnection && !MusicLikes.Read(expected).HasValue) MusicVolume.Connect();
-                        return MusicLikes.Set(expected, target);
-                    });
+                    result = await Task.Run(() => MusicLikes.Set(expected, target));
                 }
                 catch (Exception error) { Trace.WriteLine(error); }
                 if (generation != trackRevision) continue;
@@ -110,14 +105,15 @@ internal sealed class TrackLikeControl
 
     private void Render()
     {
-        bool filled = (requested ?? liked) == true;
+        bool filled = liked == true && requested != false;
         button.Tag = filled;
         heart.Stroke = Brushes.White;
         heart.Fill = filled ? Brushes.White : Brushes.Transparent;
         button.IsEnabled = track != null;
         string label = track == null ? "Включите трек в Яндекс Музыке" :
+            requested.HasValue ? "Сохраняем отметку…" :
             writeFailed ? "Проверьте окно Яндекс Музыки и повторите" :
-            !liked.HasValue && !requested.HasValue ? "Проверить трек и добавить в «Мне нравится»" :
+            !liked.HasValue ? "Проверить трек и добавить в «Мне нравится»" :
             filled ? "Убрать из «Мне нравится»" : "Добавить в «Мне нравится»";
         AutomationProperties.SetName(button, label);
     }

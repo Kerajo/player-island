@@ -5,28 +5,44 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Accessibility;
+using Windows.Media.Control;
 
 internal static class MusicLikes
 {
-    private static readonly object Sync = new object();
+    private const int ReopenTimeoutMilliseconds = 4500;
+    private static readonly object Sync = MusicWindows.ControlSync;
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static TrackSnapshot lastSearch;
     private static long retryAt, refreshRegionAt;
-    private static IAccessible playerRegion;
+    private static IntPtr lastWindow;
+    private static IAccessible lastRegion;
 
     public static bool? Read(TrackSnapshot track)
     {
         if (track == null || string.IsNullOrWhiteSpace(track.Title)) return null;
-        lock (Sync)
+        if (!Monitor.TryEnter(Sync)) return null;
+        try
         {
             try
             {
-                var controls = GetControls(track, false);
-                return controls == null || (controls.NeedsSessionCheck && !IsCurrent(track)) ? null : controls.State();
+                if (track.IsSameTrack(lastSearch) && Clock.ElapsedMilliseconds < retryAt) return null;
+                lastSearch = track;
+                retryAt = 0;
+                // Closing Music to its tray can leave an old accessibility tree alive.
+                foreach (var window in MusicWindows.FindWindows().Where(IsOpen))
+                {
+                    var controls = FindControls(window, track);
+                    if (controls == null || (controls.NeedsSessionCheck && !IsCurrent(track))) continue;
+                    var state = controls.State();
+                    if (state.HasValue) return state;
+                }
+                retryAt = Clock.ElapsedMilliseconds + 1000;
+                return null;
             }
-            catch (COMException) { playerRegion = null; return null; }
-            catch (InvalidOperationException) { playerRegion = null; return null; }
+            catch (COMException) { return null; }
+            catch (InvalidOperationException) { return null; }
         }
+        finally { Monitor.Exit(Sync); }
     }
 
     public static bool? Set(TrackSnapshot track, bool liked)
@@ -36,76 +52,169 @@ internal static class MusicLikes
         {
             try
             {
-                // Re-resolve the footer after a track change or a renderer restart.
-                var controls = GetControls(track, true);
-                if (controls == null) return null;
-                var before = controls.State();
                 if (!IsCurrent(track)) return null;
-                if (!before.HasValue || before == liked) return before;
-                controls.Button.accDoDefaultAction(0);
-                // A toggle is not idempotent. Send one action and only read during acknowledgement.
-                for (int i = 0; i < 8; i++)
+                var windows = MusicWindows.FindWindows().Where(MusicWindows.IsResponsive)
+                    .OrderBy(window => !IsOpen(window)).ToList();
+                foreach (var window in windows.Where(IsOpen))
                 {
-                    Thread.Sleep(i == 0 ? 30 : 100);
-                    controls = GetControls(track, false);
-                    if (controls != null && controls.State() == liked) return IsCurrent(track) ? (bool?)liked : null;
+                    var controls = Locate(window, track);
+                    bool? actual;
+                    if (controls != null && TryApply(track, liked, controls, out actual)) return actual;
                 }
-                controls = GetControls(track, true);
-                return controls == null || !IsCurrent(track) ? null : controls.State();
+                return windows.Count == 0 ? null : SetAfterOpening(windows[0], track, liked);
             }
-            catch (COMException) { playerRegion = null; return null; }
-            catch (InvalidOperationException) { playerRegion = null; return null; }
-            finally { retryAt = 0; }
+            catch (COMException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            finally
+            {
+                lastRegion = null;
+                retryAt = 0;
+            }
         }
     }
 
-    private static PlayerControls GetControls(TrackSnapshot track, bool fresh)
+    private static bool? SetAfterOpening(IntPtr window, TrackSnapshot track, bool liked)
     {
-        long now = Clock.ElapsedMilliseconds;
-        if (!fresh && track.IsSameTrack(lastSearch))
+        if (!IsCurrent(track)) return null;
+        bool openedFromTray = !MusicWindows.IsWindowVisible(window);
+
+        using (new MusicWindows.ControlWindow(window, placeNearTray: true))
         {
-            if (playerRegion == null && now < retryAt) return null;
-            if (playerRegion != null && now < refreshRegionAt)
+            var timeout = Stopwatch.StartNew();
+            IntPtr lastReadyWindow = IntPtr.Zero;
+            bool? lastReadyState = null;
+            while (timeout.ElapsedMilliseconds < ReopenTimeoutMilliseconds)
             {
-                // Chromium can replace the heart node when its pressed state changes.
-                // Keep only its player region and read the current children each time.
-                var current = PlayerControls.FromRegion(playerRegion, track);
-                if (current != null) return current;
+                Thread.Sleep(220);
+                IntPtr readyWindow = IntPtr.Zero;
+                bool? readyState = null;
+                // Re-enumerate once the launcher has handed control to the running client.
+                foreach (var opened in MusicWindows.FindWindows().Where(IsOpen))
+                {
+                    if (MusicWindows.Renderer(opened) == IntPtr.Zero) continue;
+                    var controls = Locate(opened, track);
+                    if (controls == null || controls.NeedsSessionCheck) continue;
+                    var state = controls.State();
+                    if (!state.HasValue) continue;
+                    bool? actual;
+                    if (opened == lastReadyWindow && state == lastReadyState &&
+                        TryApply(track, liked, controls, out actual))
+                    {
+                        if (openedFromTray && actual == liked) ReturnToTray(opened, track);
+                        return actual;
+                    }
+                    readyWindow = opened;
+                    readyState = state;
+                    break;
+                }
+                lastReadyWindow = readyWindow;
+                lastReadyState = readyState;
             }
         }
-        lastSearch = track;
-        playerRegion = null;
-        var controls = Locate(track);
-        if (controls != null) playerRegion = controls.Region;
-        refreshRegionAt = now + 3000;
-        retryAt = controls == null ? now + 1500 : 0;
+        return null;
+    }
+
+    private static void ReturnToTray(IntPtr window, TrackSnapshot track)
+    {
+        try
+        {
+            var close = MusicAccessibility.FindWindowCloseButton(window);
+            if (close == null || !IsCurrent(track)) return;
+            var session = track.SourceSession;
+            var playback = session.GetPlaybackInfo();
+            if (playback.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) return;
+            var timeline = session.GetTimelineProperties();
+            var position = timeline.Position;
+            if (timeline.LastUpdatedTime > DateTimeOffset.MinValue)
+            {
+                var age = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
+                if (age > TimeSpan.Zero)
+                    position += TimeSpan.FromSeconds(age.TotalSeconds * (playback.PlaybackRate ?? 1));
+            }
+            // The client's Close action quits when playback stops. Avoid the end of a track.
+            if (timeline.EndTime - position < TimeSpan.FromSeconds(3)) return;
+            close.accDoDefaultAction(0);
+            // The client's click handler hides the window asynchronously.
+            var closeTimeout = Stopwatch.StartNew();
+            while (MusicWindows.IsWindowVisible(window) && closeTimeout.ElapsedMilliseconds < 500)
+                Thread.Sleep(25);
+        }
+        catch (COMException error) { Trace.WriteLine(error); }
+        catch (InvalidOperationException error) { Trace.WriteLine(error); }
+    }
+
+    private static bool IsOpen(IntPtr window)
+    {
+        return MusicWindows.IsWindowVisible(window) && !MusicWindows.IsIconic(window);
+    }
+
+    private static bool TryApply(TrackSnapshot track, bool liked, PlayerControls controls, out bool? actual)
+    {
+        actual = controls.State();
+        if (!actual.HasValue) return false;
+        if (!IsCurrent(track))
+        {
+            actual = null;
+            return true;
+        }
+        if (actual == liked) return true;
+
+        controls.Button.accDoDefaultAction(0);
+        // Reacquire the button inside the footer. A click can replace this node.
+        // Never issue a second toggle when the first action might still finish.
+        bool? previousSample = null;
+        bool? confirmed = null;
+        var timeout = Stopwatch.StartNew();
+        var region = controls.Region;
+        do
+        {
+            Thread.Sleep(125);
+            var current = PlayerControls.FromRegion(region, track);
+            var sample = current == null ? null : current.State();
+            confirmed = sample == previousSample ? sample : null;
+            if (confirmed == liked) break;
+            previousSample = sample;
+        } while (timeout.ElapsedMilliseconds < 700);
+        actual = IsCurrent(track) ? confirmed : null;
+        return true;
+    }
+
+    private static PlayerControls FindControls(IntPtr window, TrackSnapshot track)
+    {
+        if (lastWindow == window && lastRegion != null && Clock.ElapsedMilliseconds < refreshRegionAt)
+        {
+            var live = PlayerControls.FromRegion(lastRegion, track);
+            if (live != null) return live;
+        }
+        var controls = Locate(window, track);
+        lastWindow = window;
+        lastRegion = controls == null ? null : controls.Region;
+        refreshRegionAt = Clock.ElapsedMilliseconds + 2000;
         return controls;
     }
 
     private static bool IsCurrent(TrackSnapshot track)
     {
         if (track.SourceSession == null) return false;
-        var info = MusicSession.Complete(track.SourceSession.TryGetMediaPropertiesAsync()).GetAwaiter().GetResult();
+        var pending = MusicSession.Complete(track.SourceSession.TryGetMediaPropertiesAsync());
+        if (!((IAsyncResult)pending).AsyncWaitHandle.WaitOne(500)) return false;
+        var info = pending.GetAwaiter().GetResult();
         return info != null && info.Title == track.Title && info.Artist == track.Artist &&
             info.AlbumTitle == track.Album && info.TrackNumber == track.TrackNumber;
     }
 
-    private static PlayerControls Locate(TrackSnapshot track)
+    private static PlayerControls Locate(IntPtr window, TrackSnapshot track)
     {
-        foreach (var window in MusicWindows.FindWindows())
+        PlayerControls found = null;
+        MusicAccessibility.Walk(MusicAccessibility.Root(window), (region, role) =>
         {
-            PlayerControls found = null;
-            MusicAccessibility.Walk(MusicAccessibility.Root(window), (region, role) =>
-            {
-                if (role != 16) return false;
-                string name = region.get_accName(0);
-                if (name != "Плеер" && name != "Player" && name != "Pleyer") return false;
-                found = PlayerControls.FromRegion(region, track);
-                return found != null;
-            });
-            if (found != null) return found;
-        }
-        return null;
+            if (role != 16) return false;
+            string name = region.get_accName(0);
+            if (name != "Плеер" && name != "Player" && name != "Pleyer") return false;
+            found = PlayerControls.FromRegion(region, track);
+            return found != null;
+        });
+        return found;
     }
 
     private static bool IsLike(string name)
@@ -150,18 +259,16 @@ internal static class MusicLikes
 
     private sealed class PlayerControls
     {
-        public readonly IAccessible Region;
+        public IAccessible Region;
         public IAccessible Button;
         private int buttonCount;
         private bool hasTransport;
         private readonly List<IAccessible> links = new List<IAccessible>();
         public bool NeedsSessionCheck { get { return links.Count == 0; } }
 
-        private PlayerControls(IAccessible region) { Region = region; }
-
         public static PlayerControls FromRegion(IAccessible region, TrackSnapshot track)
         {
-            var controls = new PlayerControls(region);
+            var controls = new PlayerControls { Region = region };
             MusicAccessibility.Walk(region, controls.Collect);
             return controls.Matches(track) ? controls : null;
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Accessibility;
@@ -8,6 +9,9 @@ using Accessibility;
 // through MSAA and IAccessible2, including while its hover tooltip is collapsed.
 internal sealed class MusicAccessibility
 {
+    private static readonly string[] CloseNames = { "Закрыть", "Close", "Жабу", "Yopish" };
+    private static readonly string[] MinimizeNames = { "Свернуть", "Hide", "Жасыру", "Kichaytirish" };
+    private static readonly string[] ExpandNames = { "Развернуть", "Expand", "Жаю", "Kattaytirish" };
     private readonly IAccessibleValue slider;
     private readonly double minimum, maximum;
 
@@ -68,6 +72,13 @@ internal sealed class MusicAccessibility
 
     internal static IAccessible Root(IntPtr window)
     {
+        if (!MusicWindows.IsResponsive(window)) return null;
+        var renderer = MusicWindows.Renderer(window);
+        return (renderer == IntPtr.Zero ? null : Client(renderer)) ?? Client(window);
+    }
+
+    private static IAccessible Client(IntPtr window)
+    {
         var id = typeof(IAccessible).GUID;
         IAccessible root;
         return AccessibleObjectFromWindow(window, unchecked((uint)-4), ref id, out root) == 0 ? root : null;
@@ -75,10 +86,48 @@ internal sealed class MusicAccessibility
 
     internal static void Walk(IAccessible root, Func<IAccessible, int, bool> visit)
     {
+        Walk(root, visit, false);
+    }
+
+    internal static IAccessible FindWindowCloseButton(IntPtr window)
+    {
+        var renderer = MusicWindows.Renderer(window);
+        if (renderer == IntPtr.Zero || !MusicWindows.IsResponsive(renderer)) return null;
+        IAccessible close = null;
+        Walk(Client(renderer), (node, role) =>
+        {
+            if (role != 43 || Array.IndexOf(CloseNames, node.get_accName(0)) < 0) return false;
+            int flags = Convert.ToInt32(node.get_accState(0));
+            if ((flags & (1 | 32768 | 65536)) != 0) return false;
+
+            // The web title bar groups these three buttons under the same element.
+            // The renderer root excludes Windows' close button and the application menu.
+            var parent = node.accParent as IAccessible;
+            if (parent == null || parent.accChildCount != 3) return false;
+            var siblings = new Stack<IAccessible>();
+            AddChildren(parent, siblings, false);
+            bool minimize = false, expand = false;
+            foreach (var sibling in siblings)
+            {
+                if (Convert.ToInt32(sibling.get_accRole(0)) != 43) continue;
+                var name = sibling.get_accName(0);
+                minimize |= Array.IndexOf(MinimizeNames, name) >= 0;
+                expand |= Array.IndexOf(ExpandNames, name) >= 0;
+            }
+            if (minimize && expand) close = node;
+            return close != null;
+        }, true);
+        return close;
+    }
+
+    private static void Walk(IAccessible root, Func<IAccessible, int, bool> visit, bool documentOrder)
+    {
         if (root == null) return;
         var pending = new Stack<IAccessible>();
+        var elapsed = Stopwatch.StartNew();
+        int remaining = 320;
         pending.Push(root);
-        while (pending.Count > 0)
+        while (pending.Count > 0 && remaining-- > 0 && elapsed.ElapsedMilliseconds < 350)
         {
             var element = pending.Pop();
             try
@@ -86,7 +135,7 @@ internal sealed class MusicAccessibility
                 int role = Convert.ToInt32(element.get_accRole(0));
                 if (visit(element, role)) return;
                 if (role == 15 && element.accChildCount == 0) WakeDocument(element);
-                AddChildren(element, pending);
+                AddChildren(element, pending, documentOrder);
             }
             catch (COMException) { } // Chromium can replace a node while we walk the tree.
         }
@@ -110,7 +159,7 @@ internal sealed class MusicAccessibility
         finally { Marshal.Release(pointer); }
     }
 
-    private static void AddChildren(IAccessible element, Stack<IAccessible> pending)
+    private static void AddChildren(IAccessible element, Stack<IAccessible> pending, bool documentOrder)
     {
         int count = element.accChildCount;
         if (count == 0) return;
@@ -119,7 +168,7 @@ internal sealed class MusicAccessibility
         if (AccessibleChildren(element, 0, count, children, out obtained) < 0) return;
         for (int index = 0; index < obtained; index++)
         {
-            var child = children[index] as IAccessible;
+            var child = children[documentOrder ? obtained - index - 1 : index] as IAccessible;
             if (child != null) pending.Push(child);
         }
     }

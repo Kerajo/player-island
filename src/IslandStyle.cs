@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
 internal static class IslandStyle
@@ -21,10 +20,10 @@ internal static class IslandStyle
     {
         if (active) LoadResources(window);
         var card = (Border)window.FindName("Card");
-        card.Effect = active ? new DropShadowEffect {
-            BlurRadius = 28, ShadowDepth = 12, Direction = 270, Color = Color.FromRgb(35, 61, 57), Opacity = 0.49
-        } : null;
         card.Margin = active ? PlayerDesign.ShadowMargin : new Thickness();
+        var shadow = (Border)window.FindName("IslandShadow");
+        shadow.Margin = card.Margin;
+        shadow.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         card.BorderThickness = new Thickness(active ? 0 : 1);
         card.CornerRadius = new CornerRadius(active ? 32 : 22);
         window.FontFamily = active ? new FontFamily(Pack, AssemblyPath + "Fonts/#Manrope") :

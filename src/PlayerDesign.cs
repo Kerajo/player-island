@@ -65,7 +65,7 @@ internal static class PlayerDesign
 
     public static readonly string[] Names = Designs.Select(design => design.Name).ToArray();
     public const int IslandIndex = 4;
-    public static readonly Thickness ShadowMargin = new Thickness(20, 4, 20, 28);
+    public static readonly Thickness ShadowMargin = new Thickness(32, 32, 32, 44);
 
     public static Size Apply(Window window, int index)
     {

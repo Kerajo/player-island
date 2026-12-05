@@ -5,14 +5,20 @@ using System.Threading;
 
 internal static class MusicVolume
 {
-    private static readonly object Sync = new object();
+    private static readonly object Sync = MusicWindows.ControlSync;
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static MusicAccessibility slider;
     private static long nextSearchAt;
     private static int retryDelay = 750;
 
-    public static int? Read() { return Access(null); }
-    public static bool Write(int percent) { return Access(Math.Max(0, Math.Min(100, percent))).HasValue; }
+    public static int? Read()
+    {
+        if (!Monitor.TryEnter(Sync)) return null;
+        try { return Access(null); }
+        finally { Monitor.Exit(Sync); }
+    }
+
+    public static int? Write(int percent) { return Access(Math.Max(0, Math.Min(100, percent))); }
 
     // Only the explicit connect action may briefly show the music window. A
     // renderer first launched in the background can expose an empty document.
@@ -25,39 +31,27 @@ internal static class MusicVolume
             if (current.HasValue) return current;
             foreach (var window in MusicWindows.FindWindows())
             {
-                var previous = MusicWindows.GetForegroundWindow();
-                bool hidden = !MusicWindows.IsWindowVisible(window);
-                bool minimized = MusicWindows.IsIconic(window);
+                if (!MusicWindows.IsResponsive(window)) continue;
                 try
                 {
-                    if (minimized || hidden) MusicWindows.ShowWindowAsync(window, minimized ? 9 : 5);
-                    MusicWindows.SetForegroundWindow(window);
-                    var timeout = Stopwatch.StartNew();
-                    do
+                    using (new MusicWindows.ControlWindow(window))
                     {
-                        Thread.Sleep(100);
-                        // Chromium creates its renderer HWND asynchronously on restore.
-                        var renderer = FindWindowEx(window, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
-                        slider = renderer == IntPtr.Zero ? null : MusicAccessibility.Find(renderer);
-                        if (slider == null) slider = MusicAccessibility.Find(window);
-                        if (slider != null)
+                        var timeout = Stopwatch.StartNew();
+                        do
                         {
-                            int level = slider.Read();
-                            ResetSearchDelay();
-                            return level;
-                        }
-                    } while (timeout.ElapsedMilliseconds < 1800);
+                            Thread.Sleep(220);
+                            slider = FindSlider();
+                            if (slider != null)
+                            {
+                                int level = slider.Read();
+                                ResetSearchDelay();
+                                return level;
+                            }
+                        } while (timeout.ElapsedMilliseconds < 4500);
+                    }
                 }
                 catch (COMException) { slider = null; }
                 catch (InvalidOperationException) { slider = null; }
-                finally
-                {
-                    bool restoreFocus = MusicWindows.GetForegroundWindow() == window;
-                    if (minimized) MusicWindows.ShowWindowAsync(window, 7); // SW_SHOWMINNOACTIVE
-                    if (hidden) MusicWindows.ShowWindowAsync(window, 0);
-                    if (restoreFocus && previous != IntPtr.Zero && previous != window)
-                        MusicWindows.SetForegroundWindow(previous);
-                }
             }
             return null;
         }
@@ -84,8 +78,9 @@ internal static class MusicVolume
                         return level;
                     }
                     if (slider.Write(percent.Value)) return percent;
+                    int actual = slider.Read();
                     slider = null;
-                    return null;
+                    return actual;
                 }
                 catch (COMException) { slider = null; }
                 catch (InvalidOperationException) { slider = null; }
@@ -112,6 +107,4 @@ internal static class MusicVolume
         return null;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string windowClass, string name);
 }

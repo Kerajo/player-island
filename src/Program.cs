@@ -51,12 +51,14 @@ internal sealed class Player : IDisposable
     private readonly IntPtr windowHandle;
     private readonly DispatcherTimer hoverTimer;
     private readonly DispatcherTimer updateTimer;
+    private readonly DispatcherTimer progressTimer;
     private readonly MusicSession session = new MusicSession();
     private readonly TrackLikeControl likeControl;
     private readonly Geometry play = Geometry.Parse("M 4,0 L 19,9.5 L 4,19 Z");
     private readonly Geometry pause = Geometry.Parse("M 2,0 H 7.5 V 19 H 2 Z M 12.5,0 H 18 V 19 H 12.5 Z");
     private readonly Brush placeholder;
     private readonly Border card;
+    private readonly Grid playerSurface;
     private Size designSize;
     private int design;
     private readonly ScaleTransform fitToScreen = new ScaleTransform();
@@ -90,6 +92,9 @@ internal sealed class Player : IDisposable
     private TimeSpan acceptedPosition;
     private readonly Stopwatch sinceSeek = new Stopwatch();
     private bool updatingSeek;
+    private readonly PlaybackProgress progress = new PlaybackProgress();
+    private readonly Stopwatch progressClock = Stopwatch.StartNew();
+    private TrackSnapshot timelineTrack;
     private int mediaRevision;
     private int mediaChangeQueued;
     private bool refreshAfterRead;
@@ -104,11 +109,12 @@ internal sealed class Player : IDisposable
 
         previous = Find<Button>("Previous");
         card = Find<Border>("Card");
+        playerSurface = Find<Grid>("PlayerSurface");
         design = DesignPreference.Load();
         designSize = PlayerDesign.Apply(window, design);
         likeControl = new TrackLikeControl(Find<Button>("Like"), Find<System.Windows.Shapes.Path>("LikeGlyph"));
-        card.LayoutTransform = fitToScreen;
-        card.RenderTransform = revealScale;
+        playerSurface.LayoutTransform = fitToScreen;
+        playerSurface.RenderTransform = revealScale;
         playPause = Find<Button>("PlayPause");
         next = Find<Button>("Next");
         title = Find<TextBlock>("TrackTitle");
@@ -203,6 +209,8 @@ internal sealed class Player : IDisposable
         hoverTimer.Tick += (sender, args) => CheckPointer();
         updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         updateTimer.Tick += (sender, args) => Refresh();
+        progressTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(25) };
+        progressTimer.Tick += (sender, args) => DrawTimelineProgress();
         tray = new TrayIcon();
         tray.Hover += point => { if ((!window.IsVisible || closing) && !showingMenu) Show(point, false); };
         tray.Open += Show;
@@ -244,9 +252,12 @@ internal sealed class Player : IDisposable
                 anchor = new DrawingRect(point.X - 7, point.Y - 7, 14, 14);
 
             PlaceWindow();
-            card.RenderTransformOrigin = new Point(
-                Math.Max(0, Math.Min(1, (anchor.Left + anchor.Width * 0.5 - bounds.Left) / bounds.Width)),
-                anchor.Top >= bounds.Bottom ? 1 : 0);
+            var shadow = card.Margin;
+            double cardX = Math.Max(0, Math.Min(1, (anchor.Left + anchor.Width * 0.5 - bounds.Left) / bounds.Width));
+            playerSurface.RenderTransformOrigin = new Point(
+                (shadow.Left + cardX * designSize.Width) / (shadow.Left + designSize.Width + shadow.Right),
+                (shadow.Top + (anchor.Top >= bounds.Bottom ? designSize.Height : 0)) /
+                    (shadow.Top + designSize.Height + shadow.Bottom));
             SetReveal(SystemParameters.ClientAreaAnimation ? 0 : 1, SystemParameters.ClientAreaAnimation ? 0.96 : 1);
             window.Show();
             PlaceWindow();
@@ -280,14 +291,13 @@ internal sealed class Player : IDisposable
         var monitor = MonitorFromPoint(cursor, 2);
         if (GetDpiForMonitor(monitor, 0, out dpi, out dpiY) != 0) dpi = 96;
         var scale = dpi / 96.0;
-        var horizontalGap = (int)Math.Round(7 * scale);
+        var shadow = IsIsland ? PlayerDesign.ShadowMargin : new Thickness(0);
+        var horizontalGap = (int)Math.Round(Math.Max(7, shadow.Left) * scale);
         var verticalGap = (int)Math.Round((IsIsland ? 14 : 7) * scale);
         var preferredScale = IsIsland ? 1.05 : 1.0;
         var fit = Math.Min(preferredScale, Math.Min((area.Width - 2 * horizontalGap) / (designSize.Width * scale),
             (area.Height - 2 * verticalGap) / (designSize.Height * scale)));
         fitToScreen.ScaleX = fitToScreen.ScaleY = fit;
-        var shadow = IsIsland ? PlayerDesign.ShadowMargin : new Thickness(0);
-        card.Margin = new Thickness(shadow.Left * fit, shadow.Top * fit, shadow.Right * fit, shadow.Bottom * fit);
         window.Width = (designSize.Width + shadow.Left + shadow.Right) * fit;
         window.Height = (designSize.Height + shadow.Top + shadow.Bottom) * fit;
         var width = (int)Math.Round(designSize.Width * fit * scale);
@@ -301,8 +311,8 @@ internal sealed class Player : IDisposable
         y = Math.Max(area.Top + verticalGap, Math.Min(y, area.Bottom - height - verticalGap));
         bounds = new DrawingRect(x, y, width, height);
         // Anchor and hover against the visible card; only the HWND includes the shadow.
-        SetWindowPos(windowHandle, IntPtr.Zero, x - (int)Math.Round(card.Margin.Left * scale),
-            y - (int)Math.Round(card.Margin.Top * scale), (int)Math.Round(window.Width * scale),
+        SetWindowPos(windowHandle, IntPtr.Zero, x - (int)Math.Round(shadow.Left * fit * scale),
+            y - (int)Math.Round(shadow.Top * fit * scale), (int)Math.Round(window.Width * scale),
             (int)Math.Round(window.Height * scale), 0x0014);
     }
 
@@ -319,7 +329,8 @@ internal sealed class Player : IDisposable
         }
         var bridgeTop = bounds.Bottom <= anchor.Top ? bounds.Bottom : anchor.Top;
         var bridgeBottom = bounds.Top >= anchor.Bottom ? bounds.Top : anchor.Bottom;
-        var bridge = DrawingRect.FromLTRB(anchor.Left - 16, bridgeTop, anchor.Right + 16, bridgeBottom);
+        var bridge = DrawingRect.FromLTRB(Math.Min(anchor.Left - 16, bounds.Right - 12), bridgeTop,
+            Math.Max(anchor.Right + 16, bounds.Left + 12), bridgeBottom);
         if (bounds.Contains(cursor) || bridge.Contains(cursor) || volume.IsMouseCaptureWithin || seekBar.IsMouseCaptured)
         {
             outside.Reset();
@@ -346,10 +357,10 @@ internal sealed class Player : IDisposable
 
     private void SetReveal(double opacity, double scale)
     {
-        card.BeginAnimation(UIElement.OpacityProperty, null);
+        playerSurface.BeginAnimation(UIElement.OpacityProperty, null);
         revealScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         revealScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        card.Opacity = opacity;
+        playerSurface.Opacity = opacity;
         revealScale.ScaleX = revealScale.ScaleY = scale;
     }
 
@@ -359,7 +370,7 @@ internal sealed class Player : IDisposable
         int current = ++transition;
         var targetOpacity = opening ? 1.0 : 0.0;
         var targetScale = opening ? 1.0 : 0.96;
-        var fromOpacity = card.Opacity;
+        var fromOpacity = playerSurface.Opacity;
         var fromScale = revealScale.ScaleX;
         if (!SystemParameters.ClientAreaAnimation)
         {
@@ -379,7 +390,7 @@ internal sealed class Player : IDisposable
             SetReveal(targetOpacity, targetScale);
             if (!opening) Hide();
         };
-        card.BeginAnimation(UIElement.OpacityProperty, fade);
+        playerSurface.BeginAnimation(UIElement.OpacityProperty, fade);
         revealScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
         revealScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
     }
@@ -396,6 +407,8 @@ internal sealed class Player : IDisposable
         window.Hide();
         hoverTimer.Stop();
         updateTimer.Stop();
+        progressTimer.Stop();
+        timelineTrack = null;
         outside.Reset();
     }
 
@@ -524,25 +537,54 @@ internal sealed class Player : IDisposable
             seekBar.ReleaseMouseCapture();
         }
         updatingSeek = true;
-        seekBar.IsEnabled = canSeek;
-        seekBar.Maximum = hasTimeline ? track.Duration.TotalSeconds : 1;
+        try
+        {
+            seekBar.IsEnabled = canSeek;
+            seekBar.Maximum = hasTimeline ? track.Duration.TotalSeconds : 1;
+        }
+        finally { updatingSeek = false; }
+        duration.Text = hasTimeline ? FormatTime(track.Duration) : "–:––";
+
         // Windows can acknowledge a seek before publishing its new timeline.
         if (acceptedSeek != null && (!acceptedSeek.IsSameTrack(track) || sinceSeek.ElapsedMilliseconds > 1500 ||
             Math.Abs((track.Position - acceptedPosition).TotalSeconds) < 1.25))
             acceptedSeek = null;
-        if (dragTrack == null && (activeSeek == null || !activeSeek.IsSameTrack(track)))
+        if (dragTrack != null || (activeSeek != null && activeSeek.IsSameTrack(track)))
         {
-            var position = acceptedSeek != null ? acceptedPosition : (hasTimeline ? track.Position : TimeSpan.Zero);
-            seekBar.Value = position.TotalSeconds;
+            progressTimer.Stop();
+            return;
         }
-        elapsed.Text = hasTimeline ? FormatTime(TimeSpan.FromSeconds(seekBar.Value)) : "–:––";
-        duration.Text = hasTimeline ? FormatTime(track.Duration) : "–:––";
-        updatingSeek = false;
+
+        double rate = hasTimeline && track.Playing ? track.PlaybackRate : 0;
+        double position = hasTimeline ? track.Position.TotalSeconds : 0;
+        if (acceptedSeek != null)
+            position = acceptedPosition.TotalSeconds + sinceSeek.Elapsed.TotalSeconds * rate;
+
+        progress.Synchronize(progressClock.Elapsed.TotalSeconds, position, rate,
+            !hasTimeline || !track.IsSameTrack(timelineTrack));
+        timelineTrack = hasTimeline ? track : null;
+        DrawTimelineProgress();
+        if (window.IsVisible && rate > 0 && seekBar.Value < seekBar.Maximum)
+            progressTimer.Start();
+    }
+
+    private void DrawTimelineProgress()
+    {
+        double now = progressClock.Elapsed.TotalSeconds;
+        var position = Math.Max(0, Math.Min(seekBar.Maximum, progress.PositionAt(now)));
+        updatingSeek = true;
+        try { seekBar.Value = position; }
+        finally { updatingSeek = false; }
+        var label = timelineTrack == null ? "–:––" : FormatTime(TimeSpan.FromSeconds(position));
+        if (elapsed.Text != label) elapsed.Text = label;
+        if (!progress.IsAdvancing(now) || position >= seekBar.Maximum) progressTimer.Stop();
     }
 
     private void StartScrubbing(object sender, MouseButtonEventArgs args)
     {
         if (displayedTrack == null || !displayedTrack.CanSeek || !seekBar.CaptureMouse()) return;
+        progressTimer.Stop();
+        timelineTrack = null;
         dragTrack = displayedTrack;
         seekBar.Focus();
         PreviewPosition(args);
@@ -601,6 +643,8 @@ internal sealed class Player : IDisposable
 
     private async void RequestSeek(TrackSnapshot track)
     {
+        progressTimer.Stop();
+        timelineTrack = null;
         pendingPosition = TimeSpan.FromSeconds(seekBar.Value);
         pendingSeek = track;
         mediaRevision++;
@@ -698,7 +742,8 @@ internal sealed class Player : IDisposable
 
     private async void RefreshVolume()
     {
-        if (readingVolume || writingVolume || connectingVolume || volume.IsMouseCaptureWithin) return;
+        if (IsIsland && !IsVolumePopupOpen) return;
+        if (readingVolume || writingVolume || connectingVolume || likeControl.Changing || volume.IsMouseCaptureWithin) return;
         readingVolume = true;
         var revision = volumeRevision;
         int? value = null;
@@ -769,10 +814,10 @@ internal sealed class Player : IDisposable
                 await Task.Delay(35);
                 var latest = pendingVolume.Value;
                 pendingVolume = null;
-                bool applied = false;
-                try { applied = await Task.Run(() => MusicVolume.Write(latest)); }
+                int? actual = null;
+                try { actual = await Task.Run(() => MusicVolume.Write(latest)); }
                 catch (Exception error) { Trace.WriteLine(error); }
-                if (!pendingVolume.HasValue) DisplayVolume(applied ? (int?)latest : null);
+                if (!pendingVolume.HasValue) DisplayVolume(actual);
             }
         }
         finally { writingVolume = false; }
@@ -782,6 +827,7 @@ internal sealed class Player : IDisposable
     {
         hoverTimer.Stop();
         updateTimer.Stop();
+        progressTimer.Stop();
         session.Changed -= OnSessionChanged;
         session.Dispose();
         tray.Dispose();

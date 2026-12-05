@@ -194,6 +194,12 @@
     </Style>
   </Window.Resources>
 
+  <Grid x:Name="PlayerSurface">
+    <Border x:Name="IslandShadow" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="32" Background="#233D39">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="28" ShadowDepth="12" Direction="270" Color="#233D39" Opacity="0.49" />
+      </Border.Effect>
+    </Border>
   <Border x:Name="Card" CornerRadius="22" BorderThickness="1" BorderBrush="#21FFFFFF" Background="#242120">
     <Canvas x:Name="LayoutSurface" Width="318" Height="516">
       <Grid x:Name="IslandHighlights" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="-1">
@@ -362,4 +368,5 @@
       </Border>
     </Canvas>
   </Border>
+  </Grid>
 </Window>
