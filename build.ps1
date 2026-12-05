@@ -10,6 +10,8 @@ $references = @(
     (Join-Path $wpf 'WindowsBase.dll')
     (Join-Path $wpf 'PresentationCore.dll')
     (Join-Path $wpf 'PresentationFramework.dll')
+    (Join-Path $wpf 'UIAutomationClient.dll')
+    (Join-Path $wpf 'UIAutomationTypes.dll')
     (Join-Path $framework 'Accessibility.dll')
     (Join-Path $framework 'System.Xaml.dll')
     (Join-Path $framework 'System.Runtime.dll')

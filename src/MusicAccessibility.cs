@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Automation;
 using Accessibility;
 
 // Chromium exposes the same HTML range used by the desktop player's volume control
@@ -12,6 +14,11 @@ internal sealed class MusicAccessibility
     private static readonly string[] CloseNames = { "Закрыть", "Close", "Жабу", "Yopish" };
     private static readonly string[] MinimizeNames = { "Свернуть", "Hide", "Жасыру", "Kichaytirish" };
     private static readonly string[] ExpandNames = { "Развернуть", "Expand", "Жаю", "Kattaytirish" };
+    private static readonly object WakeSync = new object();
+    private static readonly Stopwatch WakeClock = Stopwatch.StartNew();
+    private static IntPtr lastWakeWindow;
+    private static long nextWakeAt;
+    private static bool waking;
     private readonly IAccessibleValue slider;
     private readonly double minimum, maximum;
 
@@ -58,7 +65,7 @@ internal sealed class MusicAccessibility
     public static MusicAccessibility Find(IntPtr window)
     {
         MusicAccessibility slider = null;
-        Walk(Root(window), (element, role) =>
+        WalkWindow(window, (element, role) =>
         {
             if (role == 51 && IsVolumeName(element.get_accName(0)))
             {
@@ -70,7 +77,7 @@ internal sealed class MusicAccessibility
         return slider;
     }
 
-    internal static IAccessible Root(IntPtr window)
+    private static IAccessible Root(IntPtr window)
     {
         if (!MusicWindows.IsResponsive(window)) return null;
         var renderer = MusicWindows.Renderer(window);
@@ -86,15 +93,31 @@ internal sealed class MusicAccessibility
 
     internal static void Walk(IAccessible root, Func<IAccessible, int, bool> visit)
     {
-        Walk(root, visit, false);
+        Walk(root, visit, false, IntPtr.Zero);
+    }
+
+    internal static void WalkWindow(IntPtr window, Func<IAccessible, int, bool> visit)
+    {
+        Walk(Root(window), visit, false, window);
     }
 
     internal static IAccessible FindWindowCloseButton(IntPtr window)
     {
         var renderer = MusicWindows.Renderer(window);
-        if (renderer == IntPtr.Zero || !MusicWindows.IsResponsive(renderer)) return null;
+        IAccessible root = null;
+        if (renderer != IntPtr.Zero && MusicWindows.IsResponsive(renderer)) root = Client(renderer);
+        if (root == null)
+        {
+            // Chromium can expose the page directly through the main window without a renderer HWND.
+            WalkWindow(window, (node, role) =>
+            {
+                if (role != 15 || node.accChildCount == 0) return false;
+                root = node;
+                return true;
+            });
+        }
         IAccessible close = null;
-        Walk(Client(renderer), (node, role) =>
+        Walk(root, (node, role) =>
         {
             if (role != 43 || Array.IndexOf(CloseNames, node.get_accName(0)) < 0) return false;
             int flags = Convert.ToInt32(node.get_accState(0));
@@ -116,11 +139,11 @@ internal sealed class MusicAccessibility
             }
             if (minimize && expand) close = node;
             return close != null;
-        }, true);
+        }, true, window);
         return close;
     }
 
-    private static void Walk(IAccessible root, Func<IAccessible, int, bool> visit, bool documentOrder)
+    private static void Walk(IAccessible root, Func<IAccessible, int, bool> visit, bool documentOrder, IntPtr window)
     {
         if (root == null) return;
         var pending = new Stack<IAccessible>();
@@ -134,11 +157,53 @@ internal sealed class MusicAccessibility
             {
                 int role = Convert.ToInt32(element.get_accRole(0));
                 if (visit(element, role)) return;
-                if (role == 15 && element.accChildCount == 0) WakeDocument(element);
+                if (role == 15 && element.accChildCount == 0)
+                {
+                    WakeDocument(element);
+                    if (window != IntPtr.Zero && MusicWindows.IsWindowVisible(window)) RequestDocumentEvents(window);
+                }
                 AddChildren(element, pending, documentOrder);
             }
             catch (COMException) { } // Chromium can replace a node while we walk the tree.
+            catch (InvalidCastException) { } // A replaced COM proxy can also fail interface marshaling.
         }
+    }
+
+    private static void RequestDocumentEvents(IntPtr window)
+    {
+        lock (WakeSync)
+        {
+            if (waking || (window == lastWakeWindow && WakeClock.ElapsedMilliseconds < nextWakeAt)) return;
+            waking = true;
+            lastWakeWindow = window;
+        }
+        Task.Run(() =>
+        {
+            try
+            {
+                // A UI Automation client subscribing to the web tree can activate it even when
+                // Chromium's MSAA document is initially empty. Keep this off all control workers.
+                var desktopWindow = AutomationElement.FromHandle(window);
+                StructureChangedEventHandler onChange = (sender, args) => { };
+                Automation.AddStructureChangedEventHandler(desktopWindow, TreeScope.Subtree, onChange);
+                try
+                {
+                    desktopWindow.FindFirst(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+                    Thread.Sleep(1200);
+                }
+                finally { Automation.RemoveStructureChangedEventHandler(desktopWindow, onChange); }
+            }
+            catch (Exception error) { Trace.WriteLine(error); }
+            finally
+            {
+                lock (WakeSync)
+                {
+                    nextWakeAt = WakeClock.ElapsedMilliseconds + 4500;
+                    waking = false;
+                }
+            }
+        });
     }
 
     private static bool IsVolumeName(string name)

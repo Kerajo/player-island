@@ -7,7 +7,7 @@ internal sealed class MusicFooter
     public static MusicFooter Find(IntPtr window, TrackSnapshot track)
     {
         MusicFooter found = null;
-        MusicAccessibility.Walk(MusicAccessibility.Root(window), (region, role) =>
+        MusicAccessibility.WalkWindow(window, (region, role) =>
         {
             if (role != 16) return false;
             string name = region.get_accName(0);

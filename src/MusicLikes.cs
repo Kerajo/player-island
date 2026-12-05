@@ -29,10 +29,11 @@ internal static class MusicLikes
                 lastSearch = track;
                 retryAt = 0;
                 // Closing Music to its tray can leave an old accessibility tree alive.
-                foreach (var window in MusicWindows.FindWindows().Where(IsOpen))
+                foreach (var window in MusicWindows.FindWindows().Where(MusicWindows.IsWindowVisible))
                 {
                     var controls = FindControls(window, track);
-                    if (controls == null || (controls.NeedsSessionCheck && !track.IsCurrent())) continue;
+                    if (controls == null ||
+                        (controls.NeedsSessionCheck && (!IsOpen(window) || !track.IsCurrent()))) continue;
                     var state = controls.State();
                     if (state.HasValue) return state;
                 }
@@ -40,12 +41,13 @@ internal static class MusicLikes
                 return null;
             }
             catch (COMException) { return null; }
+            catch (InvalidCastException) { lastRegion = null; return null; }
             catch (InvalidOperationException) { return null; }
         }
         finally { Monitor.Exit(Sync); }
     }
 
-    public static bool? Set(TrackSnapshot track, bool liked)
+    public static bool? Set(TrackSnapshot track, bool? liked)
     {
         if (track == null || track.SourceSession == null) return null;
         lock (Sync)
@@ -58,12 +60,15 @@ internal static class MusicLikes
                 foreach (var window in windows.Where(IsOpen))
                 {
                     var controls = MusicFooter.Find(window, track);
+                    if (controls == null) continue;
                     bool? actual;
-                    if (controls != null && TryApply(track, liked, controls, out actual)) return actual;
+                    bool applied;
+                    if (TryApply(track, liked, controls, out actual, out applied)) return actual;
                 }
                 return windows.Count == 0 ? null : SetAfterOpening(windows[0], track, liked);
             }
             catch (COMException) { return null; }
+            catch (InvalidCastException) { return null; }
             catch (InvalidOperationException) { return null; }
             finally
             {
@@ -73,7 +78,7 @@ internal static class MusicLikes
         }
     }
 
-    private static bool? SetAfterOpening(IntPtr window, TrackSnapshot track, bool liked)
+    private static bool? SetAfterOpening(IntPtr window, TrackSnapshot track, bool? liked)
     {
         if (!track.IsCurrent()) return null;
         bool openedFromTray = !MusicWindows.IsWindowVisible(window);
@@ -83,6 +88,7 @@ internal static class MusicLikes
             var timeout = Stopwatch.StartNew();
             IntPtr lastReadyWindow = IntPtr.Zero;
             bool? lastReadyState = null;
+            bool requestedForeground = !openedFromTray;
             while (timeout.ElapsedMilliseconds < ReopenTimeoutMilliseconds)
             {
                 Thread.Sleep(220);
@@ -91,16 +97,25 @@ internal static class MusicLikes
                 // Re-enumerate once the launcher has handed control to the running client.
                 foreach (var opened in MusicWindows.FindWindows().Where(IsOpen))
                 {
-                    if (MusicWindows.Renderer(opened) == IntPtr.Zero) continue;
+                    if (!requestedForeground)
+                    {
+                        requestedForeground = true;
+                        if (MusicWindows.GetForegroundWindow() != opened)
+                        {
+                            MusicWindows.SetForegroundWindow(opened);
+                            break; // Let the newly active window publish its control state first.
+                        }
+                    }
                     var controls = MusicFooter.Find(opened, track);
                     if (controls == null || controls.NeedsSessionCheck) continue;
                     var state = controls.State();
                     if (!state.HasValue) continue;
                     bool? actual;
+                    bool applied;
                     if (opened == lastReadyWindow && state == lastReadyState &&
-                        TryApply(track, liked, controls, out actual))
+                        TryApply(track, liked, controls, out actual, out applied))
                     {
-                        if (openedFromTray && actual == liked) ReturnToTray(opened, track);
+                        if (openedFromTray && applied) ReturnToTray(opened, track);
                         return actual;
                     }
                     readyWindow = opened;
@@ -148,8 +163,9 @@ internal static class MusicLikes
         return MusicWindows.IsWindowVisible(window) && !MusicWindows.IsIconic(window);
     }
 
-    private static bool TryApply(TrackSnapshot track, bool liked, MusicFooter controls, out bool? actual)
+    private static bool TryApply(TrackSnapshot track, bool? liked, MusicFooter controls, out bool? actual, out bool applied)
     {
+        applied = false;
         actual = controls.State();
         if (!actual.HasValue) return false;
         if (!track.IsCurrent())
@@ -157,7 +173,12 @@ internal static class MusicLikes
             actual = null;
             return true;
         }
-        if (actual == liked) return true;
+        bool target = liked ?? !actual.Value;
+        if (actual == target)
+        {
+            applied = true;
+            return true;
+        }
 
         controls.Button.accDoDefaultAction(0);
         // Reacquire the button inside the footer. A click can replace this node.
@@ -172,10 +193,11 @@ internal static class MusicLikes
             var current = MusicFooter.FromRegion(region, track);
             var sample = current == null ? null : current.State();
             confirmed = sample == previousSample ? sample : null;
-            if (confirmed == liked) break;
+            if (confirmed == target) break;
             previousSample = sample;
-        } while (timeout.ElapsedMilliseconds < 700);
+        } while (timeout.ElapsedMilliseconds < 1100);
         actual = track.IsCurrent() ? confirmed : null;
+        applied = actual == target;
         return true;
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 internal static class MusicNavigation
@@ -18,8 +19,15 @@ internal static class MusicNavigation
             string album = artistOffset.HasValue ? null : track.Album;
             foreach (var match in CoverArt.MatchingTracks(track.Title, track.Artist, album, timeout.Token))
             {
-                var route = artistOffset.HasValue ? ArtistRoute(match, artistOffset.Value) : ReleaseRoute(match, album);
-                if (route != null) routes.Add(route);
+                if (artistOffset.HasValue)
+                {
+                    var route = ArtistRoute(match, artistOffset.Value);
+                    if (route != null) routes.Add(route);
+                }
+                else
+                {
+                    foreach (var route in ReleaseRoutes(match, album)) routes.Add(route);
+                }
                 if (routes.Count > 1) return;
             }
             if (routes.Count == 1 && track.IsCurrent())
@@ -38,16 +46,19 @@ internal static class MusicNavigation
                 foreach (var window in MusicWindows.FindWindows())
                 {
                     if (!MusicWindows.IsWindowVisible(window) || MusicWindows.IsIconic(window)) continue;
-                    var footer = MusicFooter.Find(window, track);
-                    if (footer == null) continue;
-                    var link = artistOffset.HasValue ? footer.ArtistLink(artistOffset.Value) : footer.ReleaseLink;
-                    if (link == null) return false;
-                    var route = NativeRoute(link.get_accValue(0), artistOffset.HasValue);
-                    if (route == null && artistOffset.HasValue) return false;
-                    if (!track.IsCurrent()) return true;
-                    if (route != null) OpenRoute(route);
-                    else link.accDoDefaultAction(0);
-                    return true;
+                    try
+                    {
+                        var footer = MusicFooter.Find(window, track);
+                        if (footer == null) continue;
+                        var link = artistOffset.HasValue ? footer.ArtistLink(artistOffset.Value) : footer.ReleaseLink;
+                        if (link == null) return false;
+                        var route = NativeRoute(link.get_accValue(0), artistOffset.HasValue);
+                        if (route == null) return false;
+                        if (track.IsCurrent()) OpenRoute(route);
+                        return true;
+                    }
+                    catch (COMException) { }
+                    catch (InvalidCastException) { }
                 }
                 Thread.Sleep(180);
             } while (wait.ElapsedMilliseconds < 1200);
@@ -76,8 +87,8 @@ internal static class MusicNavigation
         {
             string albumRoute = "album/" + album.ToString(CultureInfo.InvariantCulture);
             if (uri.AbsolutePath == "/album") return albumRoute;
-            if (uri.AbsolutePath == "/track" && ids.TryGetValue("trackId", out track))
-                return albumRoute + "/track/" + track.ToString(CultureInfo.InvariantCulture);
+            if ((uri.AbsolutePath == "/track" || uri.AbsolutePath == "/album/track") &&
+                ids.TryGetValue("trackId", out track)) return albumRoute;
         }
         return null;
     }
@@ -99,13 +110,20 @@ internal static class MusicNavigation
         return null;
     }
 
-    private static string ReleaseRoute(CoverArt.Track track, string album)
+    private static IEnumerable<string> ReleaseRoutes(CoverArt.Track track, string album)
     {
-        var release = track.MatchingRelease(album);
-        long id;
-        if (release == null || release.id <= 0 ||
-            !long.TryParse(track.id, NumberStyles.None, CultureInfo.InvariantCulture, out id) || id <= 0)
-            return null;
-        return "album/" + release.id.ToString(CultureInfo.InvariantCulture) + "/track/" + id.ToString(CultureInfo.InvariantCulture);
+        if (!string.IsNullOrWhiteSpace(album))
+        {
+            var release = track.MatchingRelease(album);
+            if (release != null && release.id > 0)
+                yield return "album/" + release.id.ToString(CultureInfo.InvariantCulture);
+            yield break;
+        }
+
+        // Windows can omit the album title. Use the catalogue only when it identifies a single release.
+        if (track.albums == null) yield break;
+        foreach (var release in track.albums)
+            if (release != null && release.id > 0)
+                yield return "album/" + release.id.ToString(CultureInfo.InvariantCulture);
     }
 }

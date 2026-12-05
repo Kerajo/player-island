@@ -51,6 +51,7 @@ internal static class MusicVolume
                     }
                 }
                 catch (COMException) { slider = null; }
+                catch (InvalidCastException) { slider = null; }
                 catch (InvalidOperationException) { slider = null; }
             }
             return null;
@@ -83,6 +84,7 @@ internal static class MusicVolume
                     return actual;
                 }
                 catch (COMException) { slider = null; }
+                catch (InvalidCastException) { slider = null; }
                 catch (InvalidOperationException) { slider = null; }
             }
             nextSearchAt = Clock.ElapsedMilliseconds + retryDelay;

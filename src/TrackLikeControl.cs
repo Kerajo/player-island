@@ -13,7 +13,7 @@ internal sealed class TrackLikeControl
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private TrackSnapshot track;
     private bool? liked, requested;
-    private bool reading, writeFailed;
+    private bool reading, writeFailed, toggleUnknown;
     private int trackRevision, readRevision;
     private long nextReadAt;
     public bool Changing { get; private set; }
@@ -34,6 +34,7 @@ internal sealed class TrackLikeControl
             readRevision++;
             liked = null;
             requested = null;
+            toggleUnknown = false;
             writeFailed = false;
             track = current;
             nextReadAt = 0;
@@ -63,6 +64,7 @@ internal sealed class TrackLikeControl
     private void Toggle()
     {
         if (track == null) return;
+        if (!Changing && !liked.HasValue) toggleUnknown = true;
         requested = !(requested ?? liked ?? false);
         readRevision++;
         writeFailed = false;
@@ -80,14 +82,23 @@ internal sealed class TrackLikeControl
                 var expected = track;
                 int generation = trackRevision;
                 bool target = requested.Value;
+                bool resolveBeforeToggle = toggleUnknown;
+                toggleUnknown = false;
                 bool? result = null;
                 try
                 {
-                    result = await Task.Run(() => MusicLikes.Set(expected, target));
+                    result = await Task.Run(() => MusicLikes.Set(expected, resolveBeforeToggle ? (bool?)null : target));
                 }
                 catch (Exception error) { Trace.WriteLine(error); }
                 if (generation != trackRevision) continue;
                 liked = result;
+                if (resolveBeforeToggle)
+                {
+                    // During the first read, the requested value only represents the parity of clicks.
+                    requested = result.HasValue && requested != target ? (bool?)!result.Value : null;
+                    writeFailed = !result.HasValue;
+                    continue;
+                }
                 if (requested == target || requested == result)
                 {
                     writeFailed = requested != result;
@@ -113,7 +124,7 @@ internal sealed class TrackLikeControl
         string label = track == null ? "Включите трек в Яндекс Музыке" :
             requested.HasValue ? "Сохраняем отметку…" :
             writeFailed ? "Проверьте окно Яндекс Музыки и повторите" :
-            !liked.HasValue ? "Проверить трек и добавить в «Мне нравится»" :
+            !liked.HasValue ? "Переключить отметку «Мне нравится»" :
             filled ? "Убрать из «Мне нравится»" : "Добавить в «Мне нравится»";
         AutomationProperties.SetName(button, label);
     }
